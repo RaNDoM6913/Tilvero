@@ -1,17 +1,17 @@
 # Tilvero GitHub traffic
 
-Snapshot collected on 29 November 2026 UTC from the GitHub API.
+Snapshot collected on 1 December 2026 UTC from the GitHub API.
 
 | Metric | Value | Scope |
 | --- | ---: | --- |
-| Git clones | 3426 | Sum of the daily counts below, 27 October (repository creation) through 28 November 2026 UTC; GitHub itself only returns the latest 14 days, so older days are kept in a local file |
+| Git clones | 3502 | Sum of the daily counts below, 27 October (repository creation) through 30 November 2026 UTC; GitHub itself only returns the latest 14 days, so older days are kept in a local file |
 | Unique cloners | 461 | The highest `uniques` value GitHub returned for any 14-day window (12 November through 25 November); unique cloners cannot be summed across days, so this is a lower bound for the whole period |
-| Source ZIP downloads | 41 | All fifteen published custom source ZIPs |
-| Source ZIP downloads excluding verification | 28 | The forty-one reported downloads minus thirteen project verification downloads (the published `v0.2.0`, `v0.3.0-beta.1`, `v0.4.0-beta.1`, `v0.4.0`, `v0.5.0-beta.1`, `v0.6.0`, `v0.6.1`, `v0.6.2`, `v0.7.0`, `v0.7.1`, `v0.8.0`, `v0.8.1` and `v0.8.2` archives were re-downloaded to check them) |
-| Downloads of uploaded release assets | 452 | Forty-one source ZIP downloads, three hundred eighty-four manifest downloads and twenty-seven checksum downloads |
+| Source ZIP downloads | 42 | All fifteen published custom source ZIPs |
+| Source ZIP downloads excluding verification | 29 | The forty-two reported downloads minus thirteen project verification downloads (the published `v0.2.0`, `v0.3.0-beta.1`, `v0.4.0-beta.1`, `v0.4.0`, `v0.5.0-beta.1`, `v0.6.0`, `v0.6.1`, `v0.6.2`, `v0.7.0`, `v0.7.1`, `v0.8.0`, `v0.8.1` and `v0.8.2` archives were re-downloaded to check them) |
+| Downloads of uploaded release assets | 468 | Forty-two source ZIP downloads, three hundred ninety-nine manifest downloads and twenty-seven checksum downloads |
 
 The repository was created on 27 October. GitHub returned zero clones for
-25–26 October and the following counts for 27 October through 28 November
+25–26 October and the following counts for 27 October through 30 November
 (the last day is partial).
 
 | Date (UTC) | Clones | Unique cloners that day |
@@ -49,6 +49,8 @@ The repository was created on 27 October. GitHub returned zero clones for
 | 26 November | 26 | 10 |
 | 27 November | 26 | 10 |
 | 28 November | 33 | 17 |
+| 29 November | 33 | 13 |
+| 30 November | 43 | 14 |
 
 Use the API's window-level `uniques` for the whole period. Adding daily
 unique counts can count the same client on more than one day. Clone traffic can
@@ -56,21 +58,21 @@ include automation, and GitHub reports these counts without identifying people.
 
 | Release | Source ZIP | Manifest | Checksums |
 | --- | ---: | ---: | ---: |
-| `v0.1.0-beta.1` | 3 | 30 | 2 |
-| `v0.1.0-beta.2` | 3 | 30 | 2 |
-| `v0.2.0` | 2 | 29 | 2 |
-| `v0.3.0-beta.1` | 3 | 29 | 1 |
-| `v0.4.0-beta.1` | 2 | 29 | 1 |
-| `v0.4.0` | 2 | 29 | 1 |
-| `v0.5.0-beta.1` | 3 | 30 | 2 |
-| `v0.6.0` | 3 | 30 | 2 |
-| `v0.6.1` | 2 | 30 | 2 |
-| `v0.6.2` | 3 | 30 | 2 |
-| `v0.7.0` | 3 | 30 | 2 |
-| `v0.7.1` | 4 | 30 | 2 |
-| `v0.8.0` | 3 | 14 | 2 |
-| `v0.8.1` | 3 | 10 | 2 |
-| `v0.8.2` | 2 | 4 | 2 |
+| `v0.1.0-beta.1` | 3 | 31 | 2 |
+| `v0.1.0-beta.2` | 3 | 31 | 2 |
+| `v0.2.0` | 2 | 30 | 2 |
+| `v0.3.0-beta.1` | 3 | 30 | 1 |
+| `v0.4.0-beta.1` | 2 | 30 | 1 |
+| `v0.4.0` | 2 | 30 | 1 |
+| `v0.5.0-beta.1` | 3 | 31 | 2 |
+| `v0.6.0` | 3 | 31 | 2 |
+| `v0.6.1` | 2 | 31 | 2 |
+| `v0.6.2` | 3 | 31 | 2 |
+| `v0.7.0` | 3 | 31 | 2 |
+| `v0.7.1` | 4 | 31 | 2 |
+| `v0.8.0` | 3 | 15 | 2 |
+| `v0.8.1` | 3 | 11 | 2 |
+| `v0.8.2` | 3 | 5 | 2 |
 
 The `v0.2.0`, `v0.3.0-beta.1`, `v0.4.0-beta.1`, `v0.4.0`, `v0.5.0-beta.1`, `v0.6.0`, `v0.6.1`, `v0.6.2`, `v0.7.0`, `v0.7.1`, `v0.8.0`, `v0.8.1` and `v0.8.2` source ZIP counts each include the download used to check the published
 archive; GitHub may update these counters with a delay. The releases contain source and metadata. GitHub lists no uploaded app
