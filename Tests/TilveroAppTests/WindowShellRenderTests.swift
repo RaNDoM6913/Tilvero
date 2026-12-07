@@ -118,12 +118,12 @@ import PowerPersistence
         }
         for name in ["BatteryPage", "SleepDrainPage", "SettingsPage"] {
             let text = try source(name)
-            XCTAssertTrue(text.contains("WindowTabbedPage {"), name)
+            XCTAssertTrue(text.contains("WindowTabbedPage"), name)
             XCTAssertTrue(text.contains("WindowPageTabs("), name)
             XCTAssertFalse(text.contains("placement: .principal"), name)
         }
         let kit = try source("WindowKit")
-        XCTAssertTrue(kit.contains("ToolbarItem(placement: .primaryAction) { tabs() }"))
+        XCTAssertTrue(kit.contains("ToolbarItem(placement: .primaryAction) {\n                    tabs().environment(\\.windowToolbarSpace"))
         XCTAssertTrue(kit.contains(".pickerStyle(.segmented)"))
         XCTAssertTrue(try source("BatteryCatalogPage").contains("LazyVStack"))
     }
@@ -183,13 +183,47 @@ import PowerPersistence
         XCTAssertFalse(AppNavigation(preferences: fixture.defaults).sidebarCollapsed)
     }
 
-    /// At the minimum width, with the column open and the longest set (five Russian Settings tabs), the tabs stay in
-    /// the toolbar instead of the overflow menu.
-    func testSettingsTabsFitTheToolbarAtMinimumWidth() async throws {
+    /// A window like the production one around `root` (no saved frame, the minimum left off so any width can be set),
+    /// key and in front: AppKit lays the toolbar out, and moves items that do not fit into its overflow «».
+    private func toolbarWindow<Root: View>(_ root: Root, width: CGFloat) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 60, y: 60, width: width, height: 600),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        MainWindowController.configure(window)
+        let host = NSHostingView(rootView: root.environment(\.locale, L10n.locale).font(.system(size: 13)))
+        host.sceneBridgingOptions = [.title, .toolbars]
+        host.sizingOptions = []
+        window.contentView = host
+        window.setContentSize(NSSize(width: width, height: 600))
+        window.makeKeyAndOrderFront(nil)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        return window
+    }
+
+    /// Toolbar items AppKit moved into the overflow menu (in `items`, not in `visibleItems`).
+    private func overflowed(_ window: NSWindow) -> [String] {
+        guard let toolbar = window.toolbar else { return ["no toolbar"] }
+        let visible = Set((toolbar.visibleItems ?? []).map(\.itemIdentifier))
+        return toolbar.items.map(\.itemIdentifier).filter { !visible.contains($0) }.map(\.rawValue)
+    }
+
+    /// The segmented control of the five Settings tabs as the toolbar shows it, if it does.
+    private func segmentedTabs(_ window: NSWindow) -> NSSegmentedControl? {
+        func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+        return views(window.contentView!.superview!).compactMap { $0 as? NSSegmentedControl }
+            .first { $0.segmentCount == 5 && $0.window != nil && !$0.isHiddenOrHasHiddenAncestor }
+    }
+
+    /// Owner report (build 111): a narrow window moved the Settings tabs into the toolbar overflow «», whose menu opened
+    /// empty. With the longest set (five Russian Settings tabs, the signed app's set), the column open and collapsed,
+    /// Russian and English, no toolbar item reaches the overflow at any width from the minimum up, opened narrow or
+    /// resized there; the full segmented control is kept wherever it fits. Detection reads `NSToolbar.visibleItems`
+    /// (without the pop-up fallback this fails at 940–960 pt, Russian, column open).
+    func testSettingsTabsNeverReachTheToolbarOverflow() async throws {
         let fixture = try await WindowFixture.make()
         defer { fixture.cleanup() }
         let model = fixture.model
-        setLanguage("ru", model: model)
+        model.navigation.navigate(to: .settings(.general))
         let root = WindowThemeResolver {
             WindowShell(model: model) {
                 WindowTabbedPage { SettingsTabPicker(selection: .constant(.general), tabs: SettingsPage.allCases) } content: {
@@ -197,23 +231,135 @@ import PowerPersistence
                 }
                 .navigationTitle(WindowSection.entry(.settings).title)
             }
-        }.environment(\.locale, L10n.locale).font(.system(size: 13))
-        let size = MainWindowController.minimumSize
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                              backing: .buffered, defer: false)
-        MainWindowController.configure(window)
-        let host = NSHostingView(rootView: root)
-        host.sceneBridgingOptions = [.title, .toolbars]
-        host.sizingOptions = []
-        window.contentView = host
-        window.setFrame(NSRect(origin: .zero, size: size), display: true)
-        window.orderFront(nil)
-        defer { window.close() }
-        await spin(0.8)
-        func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
-        let tabs = views(window.contentView!.superview!).compactMap { $0 as? NSSegmentedControl }.filter { $0.segmentCount == 5 }
-        XCTAssertTrue(tabs.contains { !$0.isHiddenOrHasHiddenAncestor && $0.frame.width > 0 }, "tabs went into the overflow")
+        }
+        let minimum = MainWindowController.minimumSize.width
+        let widths: [CGFloat] = [minimum, 950, 960, 970, 980, 1000, 1100, 960, minimum]
+        for language in ["ru", "en"] {
+            setLanguage(language, model: model)
+            for collapsed in [false, true] {
+                model.navigation.sidebarCollapsed = collapsed
+                let window = toolbarWindow(root, width: minimum)
+                defer { window.close() }
+                var segmentedSomewhere = false
+                for width in widths {
+                    window.setContentSize(NSSize(width: width, height: 600))
+                    await spin(0.4)
+                    let state = "\(language), column \(collapsed ? "collapsed" : "open"), \(Int(width)) pt"
+                    XCTAssertEqual(overflowed(window), [], "toolbar overflow at \(state)")
+                    if let tabs = segmentedTabs(window) {
+                        segmentedSomewhere = true
+                        // The estimate the switch uses never undercuts the real control.
+                        let titles = SettingsPage.allCases.map { L10n.text($0.title) }
+                        XCTAssertLessThanOrEqual(tabs.frame.width, WindowToolbarSpace.segmentedWidth(titles), state)
+                    }
+                    // The default window beside the open column keeps the usual segmented tabs.
+                    if width >= MainWindowController.defaultSize.width {
+                        XCTAssertNotNil(segmentedTabs(window), "segmented tabs at \(state)")
+                    }
+                }
+                XCTAssertTrue(segmentedSomewhere, "\(language) collapsed \(collapsed)")
+                window.close()
+            }
+        }
+    }
+
+    /// Every page of the real window at the minimum width, Russian and English, column open and collapsed: all toolbar
+    /// items stay in the row (sub-page tabs, the History range, filters, search, export).
+    func testNoToolbarItemOverflowsAtMinimumWidth() async throws {
+        let fixture = try await WindowFixture.make()
+        defer { fixture.cleanup() }
+        let model = fixture.model
+        let routes: [AppDestination] = [.section(.overview), .battery(.summary), .battery(.catalog), .section(.charging),
+                                        .section(.cooling), .section(.history), .sleep(.timer), .sleep(.awake), .sleep(.reports),
+                                        .section(.activity), .section(.diagnostics), .settings(.general), .settings(.quickPanel),
+                                        .settings(.history), .settings(.updates)]
+        for language in ["ru", "en"] {
+            setLanguage(language, model: model)
+            for collapsed in [false, true] {
+                model.navigation.sidebarCollapsed = collapsed
+                let window = MainWindowController.makeWindow(model: model, remembersFrame: false)
+                defer { window.close() }
+                window.setContentSize(MainWindowController.minimumSize)
+                window.makeKeyAndOrderFront(nil)
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                XCTAssertEqual(window.contentLayoutRect.width, MainWindowController.minimumSize.width, accuracy: 1)
+                for route in routes {
+                    model.navigation.navigate(to: route)
+                    await spin(0.5)
+                    XCTAssertEqual(overflowed(window), [], "\(route), \(language), column \(collapsed ? "collapsed" : "open")")
+                }
+                window.close()
+            }
+        }
+        XCTAssertFalse(model.keepAwake.hasOwnedAssertion)
+        XCTAssertFalse(model.sleepTimer.isActive)
+    }
+
+    /// The switch itself: the five Russian Settings tabs beside the open column need about 983 pt by the estimate
+    /// (962 pt measured); beside the rail far less; an extra item adds its width.
+    func testToolbarSpaceArithmetic() {
+        let tabs: CGFloat = 585, leading: CGFloat = 66 + 284
+        XCTAssertEqual(WindowToolbarSpace.needed(tabs: tabs, leading: leading, extraItems: 0), 983)
+        XCTAssertEqual(WindowToolbarSpace.needed(tabs: tabs, leading: leading, extraItems: 1), 983 + WindowToolbarSpace.extraItemWidth)
+        let room = WindowToolbarRoom()
+        let space = WindowToolbarSpace(room: room, leading: leading, extraItems: 0)
+        let titles = ["Основные", "Быстрое меню", "История", "Обновления", "Функции"]
+        XCTAssertTrue(space.fitsSegmented(titles), "unknown width: the usual tabs")
+        room.windowWidth = 940
+        XCTAssertFalse(space.fitsSegmented(titles))
+        room.windowWidth = 1000
+        XCTAssertTrue(space.fitsSegmented(titles))
+        XCTAssertTrue(WindowToolbarSpace(room: room, leading: 66 + 124, extraItems: 0).fitsSegmented(titles))
+    }
+
+    /// PNGs of the real composited window for the owner, written only when `TILVERO_RENDER_PNG_DIR` is set (windows
+    /// flash on screen): Settings › General (the signed app's five tabs, and the fixture build's four) and Charging at
+    /// the minimum width, the column open, Russian, light; Settings at the default width for comparison.
+    func testToolbarHeaderGallery() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TILVERO_RENDER_PNG_DIR"] else {
+            throw XCTSkip("TILVERO_RENDER_PNG_DIR is not set")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let fixture = try await WindowFixture.make()
+        defer { fixture.cleanup() }
+        let model = fixture.model
+        setLanguage("ru", model: model)
+        model.navigation.sidebarCollapsed = false
+        func capture(_ window: NSWindow, _ name: String) async throws {
+            window.appearance = NSAppearance(named: .aqua)
+            await spin(1.5)
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            process.arguments = ["-x", "-o", "-l\(window.windowNumber)", output.appendingPathComponent(name).path]
+            try process.run(); process.waitUntilExit()
+        }
+        let minimum = MainWindowController.minimumSize.width
+        model.navigation.navigate(to: .settings(.general))
+        let settings = WindowThemeResolver {
+            WindowShell(model: model) {
+                WindowTabbedPage { SettingsTabPicker(selection: .constant(.general), tabs: SettingsPage.allCases) } content: {
+                    SettingsGeneralPane(model: model).background { WindowCanvas().ignoresSafeArea() }
+                }
+                .navigationTitle(WindowSection.entry(.settings).title)
+            }
+        }
+        for width in [minimum, MainWindowController.defaultSize.width] {
+            let window = toolbarWindow(settings, width: width)
+            try await capture(window, "settings-general-5-tabs-ru-column-open-\(Int(width)).png")
+            window.close()
+        }
+        for (route, name) in [(AppDestination.settings(.general), "settings-general-4-tabs-ru-column-open"),
+                              (.section(.charging), "charging-ru-column-open")] {
+            model.navigation.navigate(to: route)
+            let window = MainWindowController.makeWindow(model: model, remembersFrame: false)
+            window.setContentSize(NSSize(width: minimum, height: 720))
+            window.makeKeyAndOrderFront(nil)
+            NSApplication.shared.activate(ignoringOtherApps: true)
+            try await capture(window, "\(name)-\(Int(minimum)).png")
+            window.close()
+        }
+        XCTAssertFalse(model.keepAwake.hasOwnedAssertion)
     }
 
     /// The page title is drawn by the shell, not steered as a toolbar item from a measurement (that fed back into the

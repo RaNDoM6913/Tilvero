@@ -11,11 +11,13 @@ import PowerCore
 /// the system.
 @MainActor enum MainWindowController {
     static let defaultSize = NSSize(width: 1000, height: 720)
-    /// 980 pt wide: the five Russian Settings tabs (570 pt in the toolbar) stay in the toolbar beside the open column
-    /// and the title, with some room to spare; at 960 pt or less AppKit moved them into the overflow menu (owner report
-    /// 2026-12-07). Below the quick-menu builder's breakpoint its preview moves under the builder
-    /// (`QuickPanelBuilder.wideWidth`).
-    static let minimumSize = NSSize(width: 980, height: 560)
+    /// The one minimum width of the window. Page tabs no longer set it: when the segmented tabs do not fit the toolbar
+    /// they turn into a pop-up (`WindowToolbarSpace`), so nothing reaches AppKit's overflow menu at any width. Measured
+    /// on macOS 27.2 at 940 pt, Russian and English, column open and collapsed: every page keeps all of its toolbar
+    /// items in the row (`WindowShellRenderTests.testNoToolbarItemOverflowsAtMinimumWidth`); the five Russian Settings
+    /// tabs themselves need 962 pt beside the open column and 802 pt beside the rail. Below the quick-menu builder's
+    /// breakpoint its preview moves under the builder (`QuickPanelBuilder.wideWidth`).
+    static let minimumSize = NSSize(width: 940, height: 560)
     static let frameName = "TilveroMainWindow.v2"
 
     /// - remembersFrame: false in tests, so no window frame is written to the test runner's defaults.

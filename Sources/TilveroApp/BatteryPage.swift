@@ -33,7 +33,7 @@ enum BatteryMode: String, CaseIterable, Identifiable, Sendable {
 
     var body: some View {
         let _ = RenderProbe.hit("BatteryPage")
-        WindowTabbedPage {
+        WindowTabbedPage(extraItems: mode == .catalog ? 1 : 0) {
             WindowPageTabs(label: L10n.text("Battery section"),
                            selection: Binding(get: { model.navigation.batteryMode }, set: { model.navigation.navigate(to: .battery($0)) }),
                            values: BatteryMode.allCases) { L10n.text($0.titleKey) }

@@ -18,24 +18,94 @@ struct WindowCanvas: View {
 }
 
 /// A page with sub-page tabs (Battery, Sleep & drain, Settings). The tabs are a toolbar item in the title row, the same
-/// control and place as the Overview range picker (owner 2026-11-23). The glass column leaves the toolbar the window's
-/// full width, so the tabs no longer fall into the overflow menu as they did beside the system sidebar.
+/// control and place as the Overview range picker (owner 2026-11-23). When the window is too narrow for the segmented
+/// control the item turns into a pop-up of the same tabs (`WindowToolbarSpace`), so AppKit never moves it into the
+/// toolbar's overflow «»: that menu opened empty on macOS 27.2 (owner report, build 111).
 struct WindowTabbedPage<Tabs: View, Content: View>: View {
+    /// Other trailing toolbar items the page shows beside the tabs (Battery › All data: Filter; Sleep › Reports:
+    /// Refresh).
+    var extraItems: Int
     @ViewBuilder var tabs: () -> Tabs
     @ViewBuilder var content: () -> Content
+    @Environment(\.windowToolbarLeading) private var leading
+    @State private var room = WindowToolbarRoom()
+
+    init(extraItems: Int = 0, @ViewBuilder tabs: @escaping () -> Tabs, @ViewBuilder content: @escaping () -> Content) {
+        self.extraItems = extraItems
+        self.tabs = tabs
+        self.content = content
+    }
+
     var body: some View {
         content()
-            .frame(maxHeight: .infinity, alignment: .top)
-            .toolbar { ToolbarItem(placement: .primaryAction) { tabs() } }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // The page's trailing edge is the window's (the content never sits under a trailing inset). Only the tabs
+            // read the width, so a resize re-renders the toolbar item, not the page.
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxX } action: { width in
+                if room.windowWidth != width { room.windowWidth = width }
+            }
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    tabs().environment(\.windowToolbarSpace, WindowToolbarSpace(room: room, leading: leading, extraItems: extraItems))
+                }
+            }
     }
 }
 
-/// Sub-page tabs: the system segmented picker exactly as the Overview range picker uses it in the toolbar.
+/// The window width a tabbed page last laid out at. A class, so a resize invalidates only the views that read it.
+@MainActor @Observable final class WindowToolbarRoom {
+    var windowWidth: CGFloat = 0
+}
+
+/// Room the page tabs have in the toolbar. Computed from the window width and the shell's reserved title width,
+/// never read back from the toolbar (a measured toolbar item fed back into the toolbar layout and jittered).
+/// Measured on macOS 27.2: the toolbar draws the segmented control with equal segments, `count × (widest title + 21…23)`
+/// (Russian Settings 570 pt, English 465 pt); AppKit keeps it in the row while the window is at least
+/// `leading + tabs + 42` wide (962 pt for Russian Settings beside the open column, 802 pt beside the rail), and an icon
+/// button beside it takes 44 pt more.
+struct WindowToolbarSpace {
+    let room: WindowToolbarRoom
+    /// Window x where the first trailing-side item can start: the first item's place plus the title spacer.
+    let leading: CGFloat
+    let extraItems: Int
+
+    static let segmentPadding: CGFloat = 24
+    /// Gaps and the trailing margin (42–43 pt measured) plus spare.
+    static let trailingAllowance: CGFloat = 48
+    static let extraItemWidth: CGFloat = 44
+
+    @MainActor static func segmentedWidth(_ titles: [String]) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let widest = titles.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return (CGFloat(titles.count) * (widest + segmentPadding)).rounded(.up)
+    }
+
+    static func needed(tabs: CGFloat, leading: CGFloat, extraItems: Int) -> CGFloat {
+        leading + tabs + CGFloat(extraItems) * extraItemWidth + trailingAllowance
+    }
+
+    /// Whether the full segmented control fits. An unknown width (before the first layout) counts as room.
+    @MainActor func fitsSegmented(_ titles: [String]) -> Bool {
+        let width = room.windowWidth
+        return width <= 0 || width >= Self.needed(tabs: Self.segmentedWidth(titles), leading: leading, extraItems: extraItems)
+    }
+}
+
+extension EnvironmentValues {
+    /// Set by the window shell: `WindowPageTitle.firstItemX` plus the title spacer (and the DEMO badge).
+    @Entry var windowToolbarLeading: CGFloat = 0
+    /// Set by `WindowTabbedPage` on its tabs.
+    @Entry var windowToolbarSpace: WindowToolbarSpace? = nil
+}
+
+/// Sub-page tabs: the system segmented picker exactly as the Overview range picker uses it in the toolbar, or a pop-up
+/// with the current tab's name when the toolbar has no room for it.
 struct WindowPageTabs<Value: Hashable & Identifiable>: View {
     let label: String
     @Binding var selection: Value
     let values: [Value]
     let title: (Value) -> String
+    @Environment(\.windowToolbarSpace) private var space
 
     /// The segment the control already shows while its slide plays; the page follows after `settle`.
     @State private var shown: Value?
@@ -45,8 +115,8 @@ struct WindowPageTabs<Value: Hashable & Identifiable>: View {
     /// is over. A later click cancels the pending swap, so only the last choice builds.
     static var settle: Duration { .milliseconds(180) }
 
-    var body: some View {
-        Picker(label, selection: Binding(get: { shown ?? selection }, set: { value in
+    private var choice: Binding<Value> {
+        Binding(get: { shown ?? selection }, set: { value in
             shown = value
             commit?.cancel()
             commit = Task { @MainActor in
@@ -55,10 +125,20 @@ struct WindowPageTabs<Value: Hashable & Identifiable>: View {
                 selection = value
                 commit = nil
             }
-        })) {
-            ForEach(values) { Text(title($0)).tag($0) }
+        })
+    }
+
+    var body: some View {
+        Group {
+            if space?.fitsSegmented(values.map(title)) ?? true {
+                Picker(label, selection: choice) { ForEach(values) { Text(title($0)).tag($0) } }
+                    .pickerStyle(.segmented)
+            } else {
+                Picker(label, selection: choice) { ForEach(values) { Text(title($0)).tag($0) } }
+                    .pickerStyle(.menu)
+            }
         }
-        .pickerStyle(.segmented).fixedSize().labelsHidden()
+        .fixedSize().labelsHidden()
         // A page changed from elsewhere (a link, a route) or the committed swap: the control shows the page again.
         .onChange(of: selection) { _, new in
             // A change that is not the pending click (a link, a route) wins: the pending swap is dropped.

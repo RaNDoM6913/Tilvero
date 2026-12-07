@@ -37,6 +37,9 @@ import PowerCore
         ZStack(alignment: .topLeading) {
             detail()
                 .safeAreaPadding(.leading, inset)
+                .environment(\.windowToolbarLeading, WindowPageTitle.firstItemX
+                             + WindowPageTitle.reservedWidth(model: model, collapsed: collapsed)
+                             + (model.isDemo ? WindowPageTitle.demoBadgeWidth : 0))
                 .toolbar(removing: .title)
                 .toolbar {
                     // Keeps toolbar items off the drawn title. Computed, never measured: a measured item fed back into
@@ -66,13 +69,17 @@ import PowerCore
     @Environment(\.appearsActive) private var active
 
     static let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+    /// Where AppKit places the first toolbar item: right of the traffic lights.
+    static let firstItemX: CGFloat = 66
+    /// The DEMO badge (a leading toolbar item in simulation) with its gap.
+    static let demoBadgeWidth: CGFloat = 64
     /// Width of the leading toolbar spacer that keeps items clear of the title: up to the title's end plus a gap, from
     /// the earliest place AppKit starts the first item (66 pt, right of the traffic lights).
     static func reservedWidth(model: TilveroModel, collapsed: Bool) -> CGFloat {
         let title = WindowSection.entry(model.navigation.section).title as NSString
         let end = WindowColumn.inset(progress: collapsed ? 1 : 0) + WindowTheme.pagePadding.leading
             + title.size(withAttributes: [.font: font]).width
-        return max(1, (end + 16 - 66).rounded(.up))
+        return max(1, (end + 16 - firstItemX).rounded(.up))
     }
 
     nonisolated var animatableData: Double {

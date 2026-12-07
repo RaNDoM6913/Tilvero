@@ -234,7 +234,7 @@ enum SleepReportWords {
 
     var body: some View {
         let _ = RenderProbe.hit("SleepDrainPage")
-        WindowTabbedPage {
+        WindowTabbedPage(extraItems: page == .reports ? 1 : 0) {
             WindowPageTabs(label: L10n.text("Sleep & drain"),
                            selection: Binding(get: { model.navigation.sleepPage }, set: { model.navigation.navigate(to: .sleep($0)) }),
                            values: SleepPage.allCases) { $0.title }
