@@ -4,8 +4,9 @@
 import Foundation
 import Observation
 
-/// The quick menu's preset pills (IA §5). Durations are minutes in ascending order, levels percent in descending order.
-/// The defaults are exactly the lists the quick menu showed before presets became editable.
+/// The quick menu's preset pills (IA §5): durations in minutes, levels in percent, each row in the order the user gave it
+/// (the quick menu shows them as stored). The defaults are exactly the lists the quick menu showed before presets became
+/// editable, in their natural order (durations ascending, levels descending).
 struct QuickPresets: Codable, Equatable, Sendable {
     static let currentVersion = 1
     var version = QuickPresets.currentVersion
@@ -75,14 +76,20 @@ struct QuickPresets: Codable, Equatable, Sendable {
         set { self[keyPath: row.keyPath] = newValue }
     }
 
-    /// Drops values out of range and duplicates, sorts (durations ascending, levels descending), cuts to the maximum;
-    /// an emptied row returns to its default. Pure.
+    /// Drops values out of range and repeats (the first one stays), keeps the user's order, cuts to the maximum; an
+    /// emptied row returns to its default. Pure.
     static func normalize(_ values: [Int], row: Row) -> [Int] {
-        var unique = Array(Set(values.filter(row.accepts)))
-        unique.sort(by: row.kind == .duration ? (<) : (>))
-        let result = Array(unique.prefix(row.maximum))
+        var seen = Set<Int>(), result: [Int] = []
+        for value in values where row.accepts(value) && seen.insert(value).inserted { result.append(value) }
+        result = Array(result.prefix(row.maximum))
         return result.isEmpty ? defaults[row] : result
     }
+
+    /// Durations ascending, levels descending: the order of the defaults and of a row nobody has rearranged.
+    static func naturallyOrdered(_ values: [Int], row: Row) -> [Int] {
+        values.sorted(by: row.kind == .duration ? (<) : (>))
+    }
+    static func isNaturallyOrdered(_ values: [Int], row: Row) -> Bool { naturallyOrdered(values, row: row) == values }
 
     func normalized() -> QuickPresets {
         var copy = self

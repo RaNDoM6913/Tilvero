@@ -52,12 +52,15 @@ import XCTest
         XCTAssertEqual(value, value.normalized(), "the defaults are already normal")
     }
 
-    func testNormalisationDropsOutOfRangeDuplicatesSortsCutsAndRefillsEmptyRows() {
-        XCTAssertEqual(QuickPresets.normalize([60, 0, 15, 1441, 15, 30, -5], row: .sleepTimer), [15, 30, 60])
+    /// The user's order stays (drag to reorder, owner request 2026-12-07); repeats keep their first place.
+    func testNormalisationDropsOutOfRangeDuplicatesKeepsTheOrderCutsAndRefillsEmptyRows() {
+        XCTAssertEqual(QuickPresets.normalize([60, 0, 15, 1441, 15, 30, -5], row: .sleepTimer), [60, 15, 30], "the user's order stays")
         XCTAssertEqual(QuickPresets.normalize(Array(1...20), row: .sleepTimer), Array(1...7), "cut to the maximum of 7")
         XCTAssertEqual(QuickPresets.normalize(Array(1...20), row: .keepAwake).count, 6)
         XCTAssertEqual(QuickPresets.normalize(Array(1...20), row: .overviewAwake), [1, 2, 3, 4])
-        XCTAssertEqual(QuickPresets.normalize([5, 95, 50, 50, 7, 100, 0], row: .sleepAtCharge), [95, 50, 5], "levels descend, steps of 5")
+        XCTAssertEqual(QuickPresets.normalize([5, 95, 50, 50, 7, 100, 0], row: .sleepAtCharge), [5, 95, 50], "steps of 5, order kept")
+        XCTAssertTrue(QuickPresets.isNaturallyOrdered([95, 50, 5], row: .sleepAtCharge))
+        XCTAssertFalse(QuickPresets.isNaturallyOrdered([60, 15], row: .sleepTimer))
         XCTAssertEqual(QuickPresets.normalize([], row: .awakeUntilCharge), QuickPresets.defaults.awakeUntilCharge)
         XCTAssertEqual(QuickPresets.normalize([0, 2000], row: .keepAwake), QuickPresets.defaults.keepAwake, "emptied → default")
         XCTAssertEqual(QuickPresets.normalize(stride(from: 95, through: 5, by: -5).map { $0 }, row: .sleepAtCharge), [95, 90, 85, 80, 75, 70])
@@ -82,7 +85,7 @@ import XCTest
         XCTAssertEqual(QuickPresets.load(Data(#"{"sleepTimer":[5]}"#.utf8)), .defaults, "no version is damaged")
         XCTAssertEqual(QuickPresets.load(Data(#"{"version":2,"sleepTimer":[5]}"#.utf8)), .defaults, "a newer build's payload")
         let partial = QuickPresets.load(Data(#"{"version":1,"sleepTimer":[90,5,5,2000]}"#.utf8))
-        XCTAssertEqual(partial.sleepTimer, [5, 90], "normalised on load")
+        XCTAssertEqual(partial.sleepTimer, [90, 5], "normalised on load, order kept")
         XCTAssertEqual(partial.keepAwake, QuickPresets.defaults.keepAwake, "a missing row takes its default")
     }
 
@@ -95,8 +98,8 @@ import XCTest
         XCTAssertEqual(store.presets, .defaults)
         XCTAssertEqual(prefs.data(forKey: QuickPresetStore.key), newer, "nothing is written until the user edits")
         store.set(.sleepTimer, [90, 45, 45, 0])
-        XCTAssertEqual(store.presets.sleepTimer, [45, 90])
-        XCTAssertEqual(QuickPresetStore(defaults: prefs).presets.sleepTimer, [45, 90], "saved as quickPresets.v1")
+        XCTAssertEqual(store.presets.sleepTimer, [90, 45])
+        XCTAssertEqual(QuickPresetStore(defaults: prefs).presets.sleepTimer, [90, 45], "saved as quickPresets.v1")
         prefs.set(Data("{}".utf8), forKey: "overviewPreferences.v1")
         store.resetToDefaults()
         XCTAssertEqual(store.presets, .defaults)
@@ -196,6 +199,8 @@ import XCTest
         f.model.quickPresets.resetToDefaults()
         XCTAssertEqual(f.model.keepAwakeUntilChargeChoice, 20, "today's default level")
         XCTAssertEqual(f.model.sleepAtCharge.levels(), QuickPresets.defaults.sleepAtCharge, "the service reads the list")
+        f.model.quickPresets.set(.awakeUntilCharge, [10, 45, 25])
+        XCTAssertEqual(f.model.keepAwakeUntilChargeChoice, 45, "the highest listed level, whatever the pills' order")
     }
 
     func testCustomFlagsReadTheLists() {

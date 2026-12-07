@@ -347,10 +347,11 @@ final class TilveroModel {
         set { withMutation(keyPath: \.keepAwakeUntilChargeChoice) { preferences.set(newValue, forKey: "keepAwakeUntilChargeTarget") } }
     }
     /// The remembered level while it is listed. A level no longer listed (the stored choice is kept) gives the highest
-    /// listed level, so the switch's fallback picks the highest listed level below the charge.
+    /// listed level (whatever order the user put the pills in), so the switch's fallback picks the highest listed level
+    /// below the charge.
     static func rememberedLevel(_ preferences: UserDefaults, key: String, listed: [Int]) -> Int {
         let saved = preferences.object(forKey: key) == nil ? 20 : preferences.integer(forKey: key)
-        return listed.contains(saved) ? saved : listed.first ?? 20
+        return listed.contains(saved) ? saved : listed.max() ?? 20
     }
     @ObservationIgnored private var sleepAtChargeSubscription: AnyCancellable?
 

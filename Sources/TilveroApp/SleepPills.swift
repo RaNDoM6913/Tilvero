@@ -812,9 +812,9 @@ struct SleepPillItem: Identifiable, Equatable {
     private func setEnabled(_ on: Bool) {
         error = nil
         guard on else { service.disarm(); return }
-        // The remembered level, or the highest one still below the present charge.
+        // The remembered level, or the highest one still below the present charge (the pills keep the user's order).
         let choice = self.choice
-        let target = canArm(choice) ? choice : levels.first(where: canArm)
+        let target = canArm(choice) ? choice : levels.filter(canArm).max()
         guard let target else { error = SleepAtChargeError.alreadyReached.localizedDescription; return }
         choose(target)
     }

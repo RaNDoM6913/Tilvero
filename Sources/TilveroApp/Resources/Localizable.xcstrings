@@ -5297,6 +5297,38 @@
         }
       }
     },
+    "Move left": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move left"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сдвинуть влево"
+          }
+        }
+      }
+    },
+    "Move right": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move right"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сдвинуть вправо"
+          }
+        }
+      }
+    },
     "Reset quick panel": {
       "localizations": {
         "en": {
@@ -18945,18 +18977,18 @@
         }
       }
     },
-    "Pills are sorted automatically. Editing never changes a running session.": {
+    "Drag pills to change their order. Editing never changes a running session.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pills are sorted automatically. Editing never changes a running session."
+            "value": "Drag pills to change their order. Editing never changes a running session."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Пилюли сортируются сами. Правка не меняет идущий сеанс."
+            "value": "Пилюли можно перетаскивать, меняя порядок. Правка не меняет идущий сеанс."
           }
         }
       }
