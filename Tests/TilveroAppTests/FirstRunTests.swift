@@ -1485,3 +1485,32 @@ final class ProcessRunnerTests: XCTestCase {
         XCTAssertFalse(beacon.isShown)
     }
 }
+
+/// The removed validation run's record is swept at launch, after the first-run signals have seen it.
+@MainActor final class ObsoleteValidationFileTests: XCTestCase {
+    func testOnlyTheObsoleteValidationFileGoesAndOnlyInAControllerSession() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent("TilveroObsoleteValidation-\(UUID())")
+        try manager.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: root) }
+        let history = root.appendingPathComponent("History.sqlite")
+        let validation = root.appendingPathComponent(NativeChargeService.obsoleteValidationFileName)
+        let kept = ["native-charge-session.invalid-20261101-120000.json", "native-charge-validation.json.bak",
+                    "History.pre-v3.sqlite"].map { root.appendingPathComponent($0) }
+        for file in [validation] + kept { XCTAssertTrue(manager.createFile(atPath: file.path, contents: Data("{}".utf8))) }
+
+        let signals = FirstRunSignals.read(defaults: UserDefaults(suiteName: "ObsoleteValidation-\(UUID())")!, historyURL: history,
+                                           loginItemEnabled: { false })
+        XCTAssertTrue(signals.chargeValidationExists, "Read before the service is built, so an existing user still counts.")
+
+        _ = NativeChargeService(historyURL: history, launchPolicy: .resolve(metadata: [:], arguments: ["--monitor-only"]))
+        XCTAssertTrue(manager.fileExists(atPath: validation.path), "A monitoring session writes nothing.")
+
+        _ = NativeChargeService(historyURL: history, launchPolicy: .resolve(metadata: [:]))
+        XCTAssertFalse(manager.fileExists(atPath: validation.path))
+        for file in kept { XCTAssertTrue(manager.fileExists(atPath: file.path), file.lastPathComponent) }
+
+        // Missing file: nothing to do, nothing thrown.
+        _ = NativeChargeService(historyURL: history, launchPolicy: .resolve(metadata: [:]))
+    }
+}

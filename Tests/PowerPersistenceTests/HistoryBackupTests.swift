@@ -123,6 +123,29 @@ import CoreData
         XCTAssertFalse(FileManager.default.fileExists(atPath: backup.path), "Removed after 30 days.")
     }
 
+    func testAbandonedStagingCopiesAreSweptButFreshOnesAndOtherFilesStay() throws {
+        let manager = FileManager.default
+        let now = Date()
+        let stale = ".History.pre-v\(BatteryHistoryStore.currentSchemaVersion).sqlite.\(UUID().uuidString).partial"
+        let fresh = ".History.pre-v\(BatteryHistoryStore.currentSchemaVersion).sqlite.\(UUID().uuidString).partial"
+        let staleFiles = ["", "-wal", "-shm", "-journal"].map { stale + $0 }
+        let freshFiles = ["", "-journal"].map { fresh + $0 }
+        // Look-alikes that are not staging copies of this store, and the store itself.
+        let others = ["History.sqlite", ".History.pre-v3.sqlite.not-a-uuid.partial", ".Other.pre-v3.sqlite.\(UUID().uuidString).partial",
+                      ".History.pre-v3.sqlite.\(UUID().uuidString).partial.bak", "notes.partial"]
+        for name in staleFiles + freshFiles + others {
+            let path = folder.appendingPathComponent(name).path
+            XCTAssertTrue(manager.createFile(atPath: path, contents: Data("x".utf8)))
+            let age: TimeInterval = freshFiles.contains(name) ? 59 * 60 : 2 * 3600
+            try manager.setAttributes([.modificationDate: now.addingTimeInterval(-age)], ofItemAtPath: path)
+        }
+        HistoryMigrationBackup.removeExpired(for: url, now: now)
+        for name in staleFiles { XCTAssertFalse(manager.fileExists(atPath: folder.appendingPathComponent(name).path), name) }
+        for name in freshFiles + others {
+            XCTAssertTrue(manager.fileExists(atPath: folder.appendingPathComponent(name).path), "\(name) may still be in use or is not a leftover")
+        }
+    }
+
     func testCurrentStoresAndEphemeralStoresWriteNoBackup() async throws {
         let store = try BatteryHistoryStore(url: url)
         try await store.record(BatterySnapshot(chargePercent: .init(value: 70, source: "fixture")))

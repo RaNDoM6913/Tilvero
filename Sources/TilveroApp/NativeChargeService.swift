@@ -279,10 +279,19 @@ enum NativeChargeServiceError: Error, LocalizedError {
     convenience init(historyURL: URL, launchPolicy: AppLaunchPolicy = .current()) {
         let root = historyURL.deletingLastPathComponent()
         // A normal write reads back in one or two reads; six one-second tries bound the wait (an unconfirmed write closes
-        // itself later, the slider keeps working). Files of the removed validation run stay on disk untouched.
+        // itself later, the slider keeps working).
+        if !launchPolicy.monitoringOnly { Self.removeObsoleteValidationFile(in: root) }
         self.init(client: Self.liveTransport(), journalURL: root.appendingPathComponent("native-charge-session.json"),
                   monitoringOnly: launchPolicy.monitoringOnly, verificationAttempts: 6, verificationDelay: .seconds(1),
                   environment: NativeChargeAdmission.currentEnvironment)
+    }
+
+    nonisolated static let obsoleteValidationFileName = "native-charge-validation.json"
+
+    /// The validation run was removed in 0.8.2; its record is never read again. Best effort, exactly that one file: the
+    /// session journal and its `.invalid-*` copies are left alone. Runs after `FirstRunSignals.read` has seen the file.
+    nonisolated static func removeObsoleteValidationFile(in root: URL) {
+        try? FileManager.default.removeItem(at: root.appendingPathComponent(obsoleteValidationFileName))
     }
 
     /// The live PowerUI client only inside the shipping app bundle (as the OBC transport): a test runner or the Lab Studio
