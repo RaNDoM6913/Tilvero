@@ -74,6 +74,7 @@ import ClosedLidControl
     /// Keep Awake and the sleep timer each have their own switch; they share the permission and the override.
     let mode: LidMode
     @State private var requested: Bool?
+    @Environment(\.previewsLidSwitchOn) private var previewsOn
     init(model: TilveroModel, mode: LidMode = .keepAwake) { self.model = model; service = model.lidSleep; self.mode = mode }
     static let sleepDisabledWarningKey = "Mac can’t sleep with the lid closed: sleep is disabled in macOS"
     /// "Restore sleep" after a failed restore and whenever sleep is disabled in macOS (a set baseline is shown as that
@@ -82,7 +83,8 @@ import ClosedLidControl
         needsRecovery || systemSleepDisabled
     }
     private var isTimer: Bool { mode == .scheduledSleep }
-    private var preferred: Bool { isTimer ? service.isPreferredForScheduledSleep : service.isPreferred }
+    /// The Sleep presets preview (inert) draws the switch on, so Screen and sound shows under it.
+    private var preferred: Bool { previewsOn || (isTimer ? service.isPreferredForScheduledSleep : service.isPreferred) }
     /// Two short paragraphs: what the switch does (differs by mode), then the permission and the warning (shared).
     static func infoKeys(for mode: LidMode) -> [String] {
         switch mode {
@@ -131,5 +133,14 @@ import ClosedLidControl
         // another tool, may have left sleep disabled.
         .onAppear { Task { await service.checkSystemSleep() } }
         .studioElement(isTimer ? "timer.closedLid" : "awake.closedLid", kind: "container", label: isTimer ? "Closed-lid timer controls" : "Closed-lid session controls")
+    }
+}
+
+private struct PreviewsLidSwitchOnKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// Set only by the Sleep presets editor's inert quick-menu preview: the With lid closed switches are drawn on.
+    var previewsLidSwitchOn: Bool {
+        get { self[PreviewsLidSwitchOnKey.self] }
+        set { self[PreviewsLidSwitchOnKey.self] = newValue }
     }
 }

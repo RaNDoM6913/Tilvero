@@ -126,6 +126,44 @@ import PowerCore
         }
     }
 
+    /// An open block's settings line at the builder's narrowest width (review 2026-12-07): the Minimum layout plus
+    /// Temperature sets the lowest minimum that still has a chart block, and the Russian picker «Полоска | Компактный |
+    /// Обычный» (~264-307 pt) cannot sit beside its label there. The line falls back (label above, then a menu picker)
+    /// and stays inside the row. Proven against the single-row version: without the fallbacks the open Temperature row
+    /// measures 413 pt (Russian) and 338.5 pt (English) against 268 pt of content, and the first assertion fails.
+    func testOpenBlockSettingsFitAtTheBuilderMinimum() throws {
+        struct Rows: View {
+            @Namespace var space
+            let model: TilveroModel
+            let open: OverviewMetric
+            var body: some View { OverviewBlockList(model: model, expanded: .constant(open), hovered: .constant(nil), namespace: space) }
+        }
+        let suite = TestDefaults.name("NarrowSettingsLine"), preferences = TestDefaults.defaults(suite)
+        defer { TestDefaults.remove(suite) }
+        let model = TilveroModel(isDemo: true, preferences: preferences)
+        for language in ["ru", "en"] {
+            setLanguage(language, model: model)
+            var prefs = OverviewPreferences()
+            prefs.apply(.minimum)
+            prefs.add(.temperature)
+            model.overviewPreferences = prefs
+            XCTAssertEqual(prefs.visible, OverviewLayoutPreset.minimum.blocks + [.temperature], language)
+            let content = QuickPanelBuilder.controlsMinWidth(prefs) - 2 * WindowTheme.tilePadding
+            let open = fitting(Rows(model: model, open: .temperature), width: content)
+            let closed = fitting(Rows(model: model, open: .forecast), width: content)
+            XCTAssertLessThanOrEqual(open.width, content + 0.5, "the open Temperature row fits in \(content), \(language)")
+            XCTAssertLessThanOrEqual(closed.width, content + 0.5, "the open forecast row fits in \(content), \(language)")
+            // The single-row line alone, for the proof: it is wider than what the row leaves it.
+            let single = fitting(HStack(spacing: 8) {
+                Text(L10n.text("Chart")); Spacer(minLength: 8)
+                Picker("", selection: .constant(MetricChartSize.moderate)) {
+                    ForEach(MetricChartSize.allCases, id: \.self) { Text(L10n.text($0.title)).tag($0) }
+                }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 280)
+            }.padding(.leading, BlockSettingsLine<MetricChartSize>.indent).fixedSize(), width: nil).width
+            if language == "ru" { XCTAssertGreaterThan(single, content - 24, "the case needs the fallback, \(language)") }
+        }
+    }
+
     /// Russian presets (the longest names) in a fixed width: one row when it fits; below that a tidy 2×2 of equal
     /// capsules (never 3 + 1), every capsule one line tall. Proven against a plain HStack: that version puts all four
     /// capsules on one line and wraps their names, so the 2×2 and the single-line height checks fail.

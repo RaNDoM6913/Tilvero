@@ -128,14 +128,54 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     }
 }
 
-/// A read-only rendering of the quick menu. Its Sleep and Charge pages are the real panels (their appearance tasks
-/// only read), kept unreachable: hit testing off, disabled and hidden from accessibility, so nothing can apply.
-/// Only the local preview-tab selection can change here.
+/// A read-only rendering of the quick menu, used by the builder and by the Sleep presets editor. Its pages are the real
+/// panels (their appearance tasks only read), kept unreachable in `InertQuickContent` (no clicks, no keyboard focus,
+/// hidden from accessibility), so nothing can apply. Only the preview's own tabs (the quick menu's and, on Sleep, Timer /
+/// Keep Awake) can change here, and they change local state only. Accent and tint are the quick menu's (system blue),
+/// not the main window's green.
 @MainActor struct PassiveQuickPanelPreview: View {
+    /// The screen of the preview: a quick-menu tab and, on Sleep, its page.
+    struct Screen: Equatable {
+        var section: QuickPanelSection
+        var sleepPage: SleepPage?
+    }
+    /// A request to show the screen of a presets row. `generation` changes on every edit, so the same row brings its
+    /// screen back after the owner switched away by hand.
+    struct Follow: Equatable {
+        var row: QuickPresets.Row
+        var generation = 0
+    }
+    /// Where each edited presets row lives in the quick menu.
+    static func screen(for row: QuickPresets.Row) -> Screen {
+        switch row {
+        case .sleepTimer, .sleepAtCharge: Screen(section: .awake, sleepPage: .timer)
+        case .keepAwake, .awakeUntilCharge: Screen(section: .awake, sleepPage: .awake)
+        case .overviewAwake: Screen(section: .overview, sleepPage: nil)
+        }
+    }
+
     var model: TilveroModel
-    @State var section: QuickPanelSection = .overview
-    @State private var sleepPage: SleepPage = .timer
+    /// The Sleep presets editor's draft rows; `nil` reads the saved ones.
+    var presets: QuickPresets? = nil
+    var follow: Follow? = nil
+    /// The presets editor draws both lid switches on (Screen and sound under them) and always shows the Overview's
+    /// Keep Awake strip, so every edited row is in view.
+    var showsEveryPresetRow = false
+    @State var section: QuickPanelSection
+    @State private var sleepPage: SleepPage
+    /// Passed into the inert host explicitly, so the outline never depends on how the host forwards the environment.
+    @Environment(\.overviewHighlightedBlock) private var highlighted
+
+    init(model: TilveroModel, section: QuickPanelSection = .overview, presets: QuickPresets? = nil, follow: Follow? = nil,
+         showsEveryPresetRow: Bool = false) {
+        self.model = model; self.presets = presets; self.follow = follow; self.showsEveryPresetRow = showsEveryPresetRow
+        let start = follow.map { Self.screen(for: $0.row) }
+        _section = State(initialValue: start?.section ?? section)
+        _sleepPage = State(initialValue: start?.sleepPage ?? .timer)
+    }
+
     var body: some View {
+        let _ = RenderProbe.hit("PassiveQuickPanelPreview." + section.rawValue + (section == .awake ? "." + sleepPage.rawValue : ""))
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text(AppIdentity.displayName).font(.headline)
@@ -144,39 +184,56 @@ enum SettingsPage: String, CaseIterable, Identifiable {
                 HStack(spacing: 3) {   // the real header's borderless gear menu: gear + small chevron
                     Image(systemName: "gearshape")
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
-                }.foregroundStyle(.secondary)
+                }.foregroundStyle(.secondary).accessibilityHidden(true)
             }
-            // The real quick menu's tabs (full-width capsules), as in the Sleep presets preview.
-            QuickPanelTabs(selection: $section).frame(maxWidth: .infinity)
-            if section == .awake { CompactSleepTabs(selection: $sleepPage) }
-            VStack(alignment: .leading, spacing: 12) {
-                switch section {
-                case .overview:
-                    OverviewHero(model: model, openCharge: nil)
-                    Divider()
-                    if model.sleepTimer.isActive { SleepTimerActiveRow(model: model).disabled(true) }
-                    if model.keepAwake.hasOwnedAssertion, model.overviewPreferences.hidden.contains(.keepAwake) { passiveSession }
-                    OverviewMetricsPanel(model: model)
-                case .charge:
-                    // The real charge page (it only reads on appearance; nothing here can be pressed, so it never applies).
-                    if !model.isDemo && model.usesNativeCharge { QuickNativeChargePanel(model: model) } else { charge }
-                case .modes: modes
-                case .awake:
-                    // The real Sleep pages, as in the quick menu and the Sleep presets preview.
-                    if sleepPage == .timer { SleepTimerPillsPanel(model: model) } else { KeepAwakePillsPanel(model: model) }
+            // The real quick menu's tabs (full-width capsules); the only controls here that respond.
+            QuickPanelTabs(selection: $section).frame(maxWidth: .infinity).id(L10n.language)
+            if section == .awake { CompactSleepTabs(selection: $sleepPage).id(L10n.language) }
+            // The live panels are shown for their look only, enabled-looking like the real menu (blue switches, full
+            // colour) but unreachable: hosted where no click, keyboard focus or VoiceOver press can arrive.
+            InertQuickContent(width: QuickPanelMetrics.width - 2 * QuickPanelMetrics.padding) {
+                VStack(alignment: .leading, spacing: 12) {
+                    switch section {
+                    case .overview:
+                        OverviewHero(model: model, openCharge: nil)
+                        Divider()
+                        if model.sleepTimer.isActive { SleepTimerActiveRow(model: model) }
+                        if model.keepAwake.hasOwnedAssertion, model.overviewPreferences.hidden.contains(.keepAwake) { passiveSession }
+                        OverviewMetricsPanel(model: model, awakePresets: presets?.overviewAwake, showsKeepAwake: showsEveryPresetRow)
+                    case .charge:
+                        // The real charge page (it only reads on appearance; nothing here can be pressed, so it never applies).
+                        if !model.isDemo && model.usesNativeCharge { QuickNativeChargePanel(model: model) } else { charge }
+                    case .modes: modes
+                    case .awake:
+                        // The real Sleep pages, as in the quick menu.
+                        if sleepPage == .timer { SleepTimerPillsPanel(model: model, presets: presets) }
+                        else { KeepAwakePillsPanel(model: model, presets: presets) }
+                    }
                 }
+                .environment(\.previewsLidSwitchOn, showsEveryPresetRow)
+                .environment(\.overviewHighlightedBlock, highlighted)
+                .tint(.blue).accentColor(.blue)
+                .environment(\.locale, L10n.locale)
             }
-            // The live panels are shown for their look only: no mouse, no keyboard focus, no VoiceOver press can reach them.
-            .allowsHitTesting(false).disabled(true).accessibilityHidden(true)
+            .allowsHitTesting(false).accessibilityHidden(true)
             Divider()
             HStack {
-                Label(L10n.text("History & reports…"), systemImage: "chart.bar.xaxis")
+                Label(L10n.text(section == .awake ? "Open Sleep & drain…" : "History & reports…"), systemImage: section == .awake ? "moon" : "chart.bar.xaxis")
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption)
-            }.font(.callout).foregroundStyle(.secondary)
+            }.font(.callout).foregroundStyle(.secondary).accessibilityHidden(true)
         }.padding(QuickPanelMetrics.padding).frame(width: QuickPanelMetrics.width, alignment: .leading)
+            // The popover is not inside the window's green tint: its tabs, switches, pills and sliders take the system blue.
             .tint(.blue).accentColor(.blue)
             .environment(\.locale, L10n.locale)
+            .onChange(of: follow) { _, new in
+                guard let new else { return }
+                let screen = Self.screen(for: new.row)
+                withAnimation(QuickPanel.pageFade) {
+                    section = screen.section
+                    if let page = screen.sleepPage { sleepPage = page }
+                }
+            }
     }
     private var passiveSession: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -295,6 +352,48 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     }
 }
 
+/// Hosts quick-menu content for its look only. The real panels keep their enabled look (`.disabled` would grey the
+/// switches and pills), while nothing reaches them: the host view takes no clicks (`hitTest` → nil), never becomes first
+/// responder or a key view, makes every control inside refuse first responder (no Full Keyboard Access focus, so no
+/// Space press), and exposes no accessibility children. The content inherits the surrounding environment (in Settings
+/// that includes the window's green tint, so callers set the popover's tint inside `content`). Fixed width, so its
+/// height follows the content.
+@MainActor struct InertQuickContent<Content: View>: NSViewRepresentable {
+    let width: CGFloat
+    let content: Content
+    init(width: CGFloat, @ViewBuilder content: () -> Content) { self.width = width; self.content = content() }
+    private var root: some View { content.frame(width: width, alignment: .leading).fixedSize(horizontal: false, vertical: true) }
+
+    func makeNSView(context: Context) -> InertHostingView<AnyView> {
+        let view = InertHostingView(rootView: AnyView(root))
+        view.sizingOptions = [.intrinsicContentSize]
+        return view
+    }
+    func updateNSView(_ nsView: InertHostingView<AnyView>, context: Context) { nsView.rootView = AnyView(root) }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: InertHostingView<AnyView>, context: Context) -> CGSize? {
+        CGSize(width: width, height: nsView.fittingSize.height)
+    }
+}
+
+final class InertHostingView<Content: View>: NSHostingView<Content> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override var acceptsFirstResponder: Bool { false }
+    override var canBecomeKeyView: Bool { false }
+    override func isAccessibilityElement() -> Bool { false }
+    override func accessibilityChildren() -> [Any]? { [] }
+    override func layout() {
+        super.layout()
+        Self.refuseFocus(in: self)
+    }
+    /// Every AppKit control SwiftUI placed inside (switches, sliders, segmented controls) stays out of keyboard focus.
+    private static func refuseFocus(in view: NSView) {
+        for subview in view.subviews {
+            if let control = subview as? NSControl { control.refusesFirstResponder = true }
+            refuseFocus(in: subview)
+        }
+    }
+}
+
 /// «В меню»: the shown blocks as a list that reorders in place. A block is dragged whole (lifted, tinted, with a
 /// shadow), the blocks it passes slide aside, and on release it settles into its slot. (−) hides a block; a chart
 /// block opens its own settings. VoiceOver gets Move up / Move down actions.
@@ -410,28 +509,16 @@ enum SettingsPage: String, CaseIterable, Identifiable {
                 .help(L10n.text("Remove from the menu")).accessibilityLabel(L10n.text("Remove from the menu") + ": " + title)
             }
             if expanded, item == .forecast {
-                HStack(spacing: 8) {
-                    Text(L10n.text("Look (block)")).foregroundStyle(.secondary)
-                    Spacer(minLength: 8)
-                    Picker(L10n.text("Look (block)"), selection: $model.overviewPreferences.forecastStyle) {
-                        ForEach(OverviewForecastStyle.allCases, id: \.self) { Text(L10n.text($0.title)).tag($0) }
-                    }
-                    .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 220)
-                }
-                .padding(.leading, 54)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                BlockSettingsLine(label: L10n.text("Look (block)"), title: L10n.text("Look (block)"),
+                                  selection: $model.overviewPreferences.forecastStyle,
+                                  options: OverviewForecastStyle.allCases, name: { L10n.text($0.title) }, maxWidth: 220)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             } else if expanded {
-                HStack(spacing: 8) {
-                    Text(L10n.text("Chart")).foregroundStyle(.secondary)
-                    Spacer(minLength: 8)
-                    Picker(L10n.text("Chart size"), selection: Binding(get: { model.overviewPreferences.chartSize(for: item) },
-                                                                      set: { model.overviewPreferences.setChartSize($0, for: item) })) {
-                        ForEach(MetricChartSize.allCases, id: \.self) { Text(L10n.text($0.title)).tag($0) }
-                    }
-                    .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 280)
-                }
-                .padding(.leading, 54)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                BlockSettingsLine(label: L10n.text("Chart"), title: L10n.text("Chart size"),
+                                  selection: Binding(get: { model.overviewPreferences.chartSize(for: item) },
+                                                     set: { model.overviewPreferences.setChartSize($0, for: item) }),
+                                  options: MetricChartSize.allCases, name: { L10n.text($0.title) }, maxWidth: 280)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .buttonStyle(.borderless)
@@ -447,6 +534,53 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
         .studioElement("builder.block." + item.rawValue + ".row", kind: "container", label: item.title)
+    }
+}
+
+/// An open block's settings line: label and segmented picker in one row under the block's title (indented past the
+/// handle and icon). At the builder's lower minimum the picker may not fit there (Russian «Полоска | Компактный |
+/// Обычный» is ~264-307 pt), so the line falls back to the label above the picker with a smaller indent, and when even
+/// that is too narrow, to a menu picker. Never wider than the row, so the minimum is not raised.
+@MainActor struct BlockSettingsLine<Value: Hashable>: View {
+    let label: String
+    /// The picker's accessibility name.
+    let title: String
+    @Binding var selection: Value
+    let options: [Value]
+    let name: (Value) -> String
+    let maxWidth: CGFloat
+    /// Handle 16 + 10 + icon 28 + 10: the line starts under the block's title.
+    static var indent: CGFloat { 54 }
+    /// Under the icon in the stacked fallbacks.
+    static var stackedIndent: CGFloat { 26 }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                caption
+                Spacer(minLength: 8)
+                picker.pickerStyle(.segmented).frame(maxWidth: maxWidth)
+            }
+            .padding(.leading, Self.indent)
+            VStack(alignment: .leading, spacing: 6) {
+                caption
+                picker.pickerStyle(.segmented)
+            }
+            .padding(.leading, Self.stackedIndent)
+            HStack(spacing: 8) {
+                caption
+                Spacer(minLength: 8)
+                picker.pickerStyle(.menu).fixedSize()
+            }
+            .padding(.leading, Self.stackedIndent)
+        }
+    }
+    private var caption: some View { Text(label).foregroundStyle(.secondary).lineLimit(1).fixedSize() }
+    private var picker: some View {
+        Picker(title, selection: $selection) {
+            ForEach(options, id: \.self) { Text(name($0)).tag($0) }
+        }
+        .labelsHidden()
     }
 }
 

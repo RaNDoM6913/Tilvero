@@ -92,11 +92,11 @@ import XCTest
     }
 
     func testPreviewFollowsTheGroupBeingEdited() {
-        XCTAssertEqual(QuickPresetsPreview.surface(for: .sleepTimer), .sleepTimer)
-        XCTAssertEqual(QuickPresetsPreview.surface(for: .sleepAtCharge), .sleepTimer)
-        XCTAssertEqual(QuickPresetsPreview.surface(for: .keepAwake), .keepAwake)
-        XCTAssertEqual(QuickPresetsPreview.surface(for: .awakeUntilCharge), .keepAwake)
-        XCTAssertEqual(QuickPresetsPreview.surface(for: .overviewAwake), .overview)
+        XCTAssertEqual(PassiveQuickPanelPreview.screen(for: .sleepTimer).sleepPage, .timer)
+        XCTAssertEqual(PassiveQuickPanelPreview.screen(for: .sleepAtCharge).sleepPage, .timer)
+        XCTAssertEqual(PassiveQuickPanelPreview.screen(for: .keepAwake).sleepPage, .awake)
+        XCTAssertEqual(PassiveQuickPanelPreview.screen(for: .awakeUntilCharge).sleepPage, .awake)
+        XCTAssertEqual(PassiveQuickPanelPreview.screen(for: .overviewAwake).section, .overview)
     }
 
     // MARK: Render

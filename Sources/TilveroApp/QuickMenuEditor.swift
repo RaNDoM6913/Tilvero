@@ -111,7 +111,7 @@ enum QuickPresetEdit {
 }
 
 /// Settings › Quick menu: «Блоки обзора · Пресеты сна». Blocks is today's builder; Presets edits the five pill rows
-/// with a passive 340 pt preview of the quick menu built from the real pill views.
+/// with a full-size quick-menu preview built from the real pages.
 @MainActor struct QuickMenuSettingsEditor: View {
     enum Page: String, CaseIterable, Identifiable {
         case blocks, presets
@@ -151,14 +151,15 @@ struct QuickPresetDurationDraft: Equatable {
     var model: TilveroModel
     private var store: QuickPresetStore { model.quickPresets }
     @State private var draft: QuickPresetDurationDraft?
-    /// The group being edited: its preview panel is emphasised.
-    @State private var focus: QuickPresets.Row
-    @State private var width: CGFloat = 1000
+    /// The group being edited; every edit bumps the generation, so the preview brings that group's screen back.
+    @State private var follow: PassiveQuickPanelPreview.Follow
+    /// The only width fact the layout uses: the body rebuilds when the breakpoint is crossed, not on every resize point.
+    @State private var wide = true
 
     init(model: TilveroModel, initialDraft: QuickPresetDurationDraft? = nil) {
         self.model = model
         _draft = State(initialValue: initialDraft)
-        _focus = State(initialValue: initialDraft?.row ?? .sleepTimer)
+        _follow = State(initialValue: .init(row: initialDraft?.row ?? .sleepTimer))
     }
 
     /// The saved presets with a valid draft applied, for the preview.
@@ -171,9 +172,14 @@ struct QuickPresetDurationDraft: Equatable {
         return value
     }
 
+    /// Groups set the focus on every edit; each set is a new follow request, even for the same group.
+    private var focus: Binding<QuickPresets.Row> {
+        Binding(get: { follow.row }, set: { follow = .init(row: $0, generation: follow.generation &+ 1) })
+    }
+
     var body: some View {
-        let wide = width >= Self.wideWidth
-        // One layout object switched by width, so the drafts (state of the editor below) survive the switch.
+        let _ = RenderProbe.hit("QuickPresetsEditor")
+        // One layout object switched at the breakpoint, so the drafts (state of the editor below) survive the switch.
         let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: Self.gap))
                           : AnyLayout(VStackLayout(alignment: .leading, spacing: Self.gap))
         layout {
@@ -182,7 +188,7 @@ struct QuickPresetDurationDraft: Equatable {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(QuickPresets.Row.allCases) { row in
                             if row != QuickPresets.Row.allCases.first { Divider() }
-                            QuickPresetGroup(row: row, values: store[row], draft: $draft, focus: $focus,
+                            QuickPresetGroup(row: row, values: store[row], draft: $draft, focus: focus,
                                              commit: { store.set(row, $0) })
                         }
                     }
@@ -195,22 +201,18 @@ struct QuickPresetDurationDraft: Equatable {
                     .accessibilityIdentifier("quick-presets-reset")
             }
             .frame(minWidth: Self.editorMinWidth, maxWidth: .infinity, alignment: .leading)
-            QuickPresetsPreview(model: model, presets: previewPresets, focus: focus, columns: Self.previewColumns(width: width))
+            QuickPresetsPreview(model: model, presets: previewPresets, follow: follow)
         }
         // minWidth 0: the frame reports the offered width, not the wider side-by-side child, so a narrow window stacks.
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: Bool.self) { Self.isWide($0.size.width) } action: { wide = $0 }
     }
 
     static let editorMinWidth: CGFloat = 380
     static let gap: CGFloat = 20
-    /// Editor minimum (380) + gap (20) + one preview column (340).
+    /// Editor minimum (380) + gap (20) + the quick menu (340): the preview stands beside the editor from here on.
     static let wideWidth: CGFloat = editorMinWidth + gap + QuickPanelMetrics.width
-    /// The two sleep menus side by side when the room left for the preview holds both, one above the other otherwise.
-    static func previewColumns(width: CGFloat) -> Int {
-        let room = width >= wideWidth ? width - editorMinWidth - gap : width
-        return room >= 2 * QuickPanelMetrics.width + QuickPresetsPreview.spacing ? 2 : 1
-    }
+    static func isWide(_ width: CGFloat) -> Bool { width >= wideWidth }
 }
 
 /// The drag-to-reorder geometry of a group's chips, pure so it is tested without a view. Chips flow left to right and
@@ -594,157 +596,26 @@ struct QuickPresetFlow: Layout {
     }
 }
 
-/// The quick menu's two sleep pages as they will look, 340 pt wide each, built from the real pill and row views:
-/// Sleep timer (with Sleep at charge, With lid closed and Screen and sound) and Keep Awake (with Keep awake until charge,
-/// With lid closed and Screen and sound), plus the Overview's Keep Awake strip, so every edited list is in view. The
-/// panel of the group being edited is outlined. Passive (no hit testing, constant switches, no actions) and hidden from
-/// VoiceOver.
+/// The quick menu as it will look with the edited rows: one full-size, 340 pt preview whose tabs (Overview / Sleep /
+/// Charge and, on Sleep, Timer / Keep Awake) switch screens like the real popover, built from the real pages
+/// (`PassiveQuickPanelPreview`). Everything but the tabs is inert. It shows the screen of the group being edited and
+/// switches there on every edit; the owner can still switch by hand.
 @MainActor struct QuickPresetsPreview: View {
     let model: TilveroModel
     let presets: QuickPresets
-    let focus: QuickPresets.Row
-    var columns = 1
-    static let spacing: CGFloat = 16
-
-    enum Surface: Equatable, CaseIterable { case sleepTimer, keepAwake, overview }
-    static func surface(for row: QuickPresets.Row) -> Surface {
-        switch row {
-        case .sleepTimer, .sleepAtCharge: .sleepTimer
-        case .keepAwake, .awakeUntilCharge: .keepAwake
-        case .overviewAwake: .overview
-        }
-    }
-
-    /// The rows of a panel, top to bottom, as the quick menu's page has them.
-    enum Section: Equatable, Hashable { case timerPills, sleepAtCharge, awakePills, awakeUntilCharge, lidClosed, lidComfort, overviewStrip }
-    /// The timer page shows With lid closed only where the lid switch is available; Keep Awake always shows it.
-    /// Screen and sound sits under it while the switch is on (as drawn here) and the feature is available.
-    static func sections(_ surface: Surface, lidAvailable: Bool, comfortAvailable: Bool) -> [Section] {
-        switch surface {
-        case .sleepTimer: [.timerPills, .sleepAtCharge] + (lidAvailable ? [.lidClosed] + (comfortAvailable ? [.lidComfort] : []) : [])
-        case .keepAwake: [.awakePills, .awakeUntilCharge, .lidClosed] + (comfortAvailable ? [.lidComfort] : [])
-        case .overview: [.overviewStrip]
-        }
-    }
-    private func sections(_ surface: Surface) -> [Section] {
-        Self.sections(surface, lidAvailable: model.lidSleep.isAvailable, comfortAvailable: model.lidComfort.isAvailable)
-    }
+    let follow: PassiveQuickPanelPreview.Follow
 
     var body: some View {
-        let focused = Self.surface(for: focus)
-        VStack(alignment: .leading, spacing: Self.spacing) {
-            if columns >= 2 {
-                HStack(alignment: .top, spacing: Self.spacing) {
-                    panel(.sleepTimer, focused: focused == .sleepTimer)
-                    panel(.keepAwake, focused: focused == .keepAwake)
-                }
-            } else {
-                panel(.sleepTimer, focused: focused == .sleepTimer)
-                panel(.keepAwake, focused: focused == .keepAwake)
-            }
-            panel(.overview, focused: focused == .overview)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        .environment(\.locale, L10n.locale)
-    }
-
-    private func panel(_ surface: Surface, focused: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        return VStack(alignment: .leading, spacing: 14) {
-            if surface != .overview { CompactSleepTabs(selection: .constant(surface == .sleepTimer ? .timer : .awake)) }
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(sections(surface), id: \.self) { section(surface, $0) }
-            }
-        }
-        .padding(QuickPanelMetrics.padding)
-        .frame(width: QuickPanelMetrics.width, alignment: .leading)
-        .background(.regularMaterial, in: shape)
-        .overlay(shape.strokeBorder(focused ? AnyShapeStyle(WindowTheme.accent) : AnyShapeStyle(.separator), lineWidth: focused ? 1.5 : 0.5))
-        .shadow(color: .black.opacity(focused ? 0.2 : 0.12), radius: focused ? 14 : 10, y: 6)
-        .accessibilityIdentifier("quick-presets-preview-" + String(describing: surface))
-    }
-
-    @ViewBuilder private func section(_ surface: Surface, _ section: Section) -> some View {
-        switch section {
-        case .timerPills: durationPills(title: L10n.text("Sleep timer"), values: presets.sleepTimer, tail: .sleepTimer)
-        case .awakePills: durationPills(title: L10n.text("Keep Awake"), values: presets.keepAwake, tail: .keepAwake)
-        case .sleepAtCharge: levelPills(title: L10n.text("Sleep at charge"), values: presets.sleepAtCharge)
-        case .awakeUntilCharge: levelPills(title: L10n.text("Keep awake until charge"), values: presets.awakeUntilCharge)
-        case .lidClosed:
-            Divider().padding(.vertical, 2)
-            heading(L10n.text("With lid closed"), on: true)
-        case .lidComfort:
-            // The real row (collapsed: title, the two levels, chevron), so it shows the user's brightness and volume.
-            LidComfortRow(model: model, mode: surface == .sleepTimer ? .scheduledSleep : .keepAwake).padding(.top, -2)
-        case .overviewStrip: overview
-        }
-    }
-
-    private func heading(_ title: String, on: Bool = false) -> some View {
-        HStack(spacing: 6) {
-            Text(title).font(.system(size: 14, weight: .semibold)).fixedSize()
-            Image(systemName: "info.circle").font(.system(size: 12)).foregroundStyle(.secondary)
-            Spacer(minLength: 8)
-            Toggle(title, isOn: .constant(on)).toggleStyle(.switch).controlSize(.regular).labelsHidden().fixedSize()
-        }
-        .frame(height: 32)
-    }
-
-    /// The pill grid as `SleepTimerPillsPanel` / `KeepAwakePillsPanel` lay it out (four columns, tail pills last).
-    private func durationPills(title: String, values: [Int], tail: QuickPresets.Row) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            heading(title)
-            SleepPillRows(pillWidth: nil) {
-                ForEach(values, id: \.self) { minutes in
-                    SleepDurationPill(title: PresetLabel.duration(minutes), selected: false,
-                                      id: "preview.duration.\(minutes)", captionID: "preview.duration.\(minutes).caption", action: {})
-                }
-                ForEach(QuickPresetEdit.fixedTail(tail), id: \.label) { item in
-                    SleepDurationPill(title: item.label, selected: false, id: "preview.tail." + item.label,
-                                      captionID: "preview.tail." + item.label + ".caption", action: {})
-                }
-            }
-        }
-    }
-
-    private func levelPills(title: String, values: [Int]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Divider().padding(.vertical, 2)
-            heading(title)
-            HStack(spacing: 6) {
-                ForEach(values, id: \.self) { level in
-                    SleepAtChargePill(title: PresetLabel.level(level), selected: false, enabled: true,
-                                      id: "preview.level.\(level)", action: {})
-                }
-            }
-        }
-    }
-
-    /// The Overview's Keep Awake block as `OverviewKeepAwake` draws it (header, segments in their track, ∞, ›) with plain
-    /// labels instead of its buttons, so nothing here can be pressed and it is not dimmed.
-    private var overview: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Label(L10n.text("Keep Awake"), systemImage: "cup.and.saucer").font(.overviewBlockTitle)
-                Spacer(minLength: 8)
-                Toggle(L10n.text("Keep Awake"), isOn: .constant(false)).toggleStyle(.switch).controlSize(.regular).labelsHidden().fixedSize()
-            }.frame(height: 26)
-            HStack(spacing: 6) {
-                HStack(spacing: 2) {
-                    ForEach(presets.overviewAwake, id: \.self) { minutes in
-                        Text(OverviewKeepAwake.label(minutes)).font(.system(size: 12, weight: .medium))
-                            .lineLimit(1).minimumScaleFactor(0.8)
-                            .frame(maxWidth: .infinity, minHeight: 26)
-                    }
-                }
-                .padding(3).background(Color.primary.opacity(0.07), in: Capsule())
-                round { Text("∞").font(.system(size: 15, weight: .semibold)) }
-                round { Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary) }
-            }
-        }
-    }
-    private func round<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        content().frame(width: 34, height: 34).background(Color.primary.opacity(0.07), in: Circle())
+        PassiveQuickPanelPreview(model: model, presets: presets, follow: follow, showsEveryPresetRow: true)
+            // The Overview strip being edited is outlined, as the builder outlines its blocks.
+            .environment(\.overviewHighlightedBlock, follow.row == .overviewAwake ? .keepAwake : nil)
+            .background(.regularMaterial, in: shape)
+            .overlay(shape.strokeBorder(.separator.opacity(0.5)))
+            .shadow(color: .black.opacity(0.12), radius: 10, y: 6)
+            .frame(width: QuickPanelMetrics.width)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(L10n.text("Live preview"))
+            .accessibilityIdentifier("quick-presets-preview")
     }
 }

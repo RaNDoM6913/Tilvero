@@ -27,8 +27,16 @@ private final class InertClamshell: LidComfortClamshell, @unchecked Sendable {
     func observe(_ handler: @escaping @Sendable (ClamshellSample) -> Void) -> any ComfortSubscription { Sub() }
 }
 
-/// Settings › Quick menu › Sleep presets: both sleep menus in the preview with their current rows (owner report
-/// 2026-12-07), and chips that reorder by dragging. Fixture data only; no production preferences, journals or control
+/// Drives the preview's follow request like the editor does.
+@MainActor @Observable private final class FollowDriver { var follow = PassiveQuickPanelPreview.Follow(row: .overviewAwake) }
+@MainActor private struct FollowHost: View {
+    let model: TilveroModel
+    let driver: FollowDriver
+    var body: some View { PassiveQuickPanelPreview(model: model, presets: model.quickPresets.presets, follow: driver.follow) }
+}
+
+/// Settings › Quick menu › Sleep presets: one full-size quick-menu preview with clickable tabs that follows the group
+/// being edited (owner request 2026-12-07), and chips that reorder by dragging. Fixture data only; no production preferences, journals or control
 /// services, and nothing here changes charging, power or sleep.
 @MainActor final class QuickPresetsPreviewRenderTests: XCTestCase {
     private var savedArguments: [String: Any] = [:]
@@ -118,41 +126,102 @@ private final class InertClamshell: LidComfortClamshell, @unchecked Sendable {
 
     // MARK: Preview content
 
-    func testPreviewShowsBothSleepMenusWithTheirCurrentRows() {
-        XCTAssertEqual(QuickPresetsPreview.sections(.sleepTimer, lidAvailable: true, comfortAvailable: true),
-                       [.timerPills, .sleepAtCharge, .lidClosed, .lidComfort])
-        XCTAssertEqual(QuickPresetsPreview.sections(.keepAwake, lidAvailable: true, comfortAvailable: true),
-                       [.awakePills, .awakeUntilCharge, .lidClosed, .lidComfort])
-        XCTAssertEqual(QuickPresetsPreview.sections(.sleepTimer, lidAvailable: false, comfortAvailable: true),
-                       [.timerPills, .sleepAtCharge], "the timer page has no lid row where the switch is unavailable")
-        XCTAssertEqual(QuickPresetsPreview.sections(.keepAwake, lidAvailable: false, comfortAvailable: false),
-                       [.awakePills, .awakeUntilCharge, .lidClosed], "Keep Awake always shows its lid row")
-        XCTAssertEqual(QuickPresetsPreview.sections(.overview, lidAvailable: true, comfortAvailable: true), [.overviewStrip])
-        // Wide: the editor beside one column, two once both menus fit; narrow: under the editor, two when they fit.
-        XCTAssertEqual(QuickPresetsEditor.wideWidth, 740)
-        XCTAssertEqual(QuickPresetsEditor.previewColumns(width: 740), 1)
-        XCTAssertEqual(QuickPresetsEditor.previewColumns(width: 1095), 1)
-        XCTAssertEqual(QuickPresetsEditor.previewColumns(width: 1096), 2)
-        XCTAssertEqual(QuickPresetsEditor.previewColumns(width: 739), 2)
-        XCTAssertEqual(QuickPresetsEditor.previewColumns(width: 695), 1)
+    /// One quick-menu preview: each edited group lives on its own screen, and the layout's only width fact is the
+    /// side-by-side breakpoint.
+    func testPreviewShowsTheScreenOfTheEditedGroup() {
+        typealias Screen = PassiveQuickPanelPreview.Screen
+        XCTAssertEqual(PassiveQuickPanelPreview.screen(for: .sleepTimer), Screen(section: .awake, sleepPage: .timer))
+        XCTAssertEqual(PassiveQuickPanelPreview.screen(for: .sleepAtCharge), Screen(section: .awake, sleepPage: .timer))
+        XCTAssertEqual(PassiveQuickPanelPreview.screen(for: .keepAwake), Screen(section: .awake, sleepPage: .awake))
+        XCTAssertEqual(PassiveQuickPanelPreview.screen(for: .awakeUntilCharge), Screen(section: .awake, sleepPage: .awake))
+        XCTAssertEqual(PassiveQuickPanelPreview.screen(for: .overviewAwake), Screen(section: .overview, sleepPage: nil))
+        XCTAssertEqual(QuickPresetsEditor.wideWidth, 380 + 20 + QuickPanelMetrics.width)
+        XCTAssertFalse(QuickPresetsEditor.isWide(QuickPresetsEditor.wideWidth - 1))
+        XCTAssertTrue(QuickPresetsEditor.isWide(QuickPresetsEditor.wideWidth))
+        // The Overview strip stays in view in the presets preview even when its block is hidden.
+        XCTAssertEqual(OverviewMetricsPanel.items(visible: [.forecast], showsKeepAwake: true), [.forecast, .keepAwake])
+        XCTAssertEqual(OverviewMetricsPanel.items(visible: [.keepAwake, .forecast], showsKeepAwake: true), [.keepAwake, .forecast])
+        XCTAssertEqual(OverviewMetricsPanel.items(visible: [.forecast], showsKeepAwake: false), [.forecast])
     }
 
-    /// The preview grows by the Screen and sound rows when the feature is available, and holds three panels.
+    /// Both Sleep screens draw With lid closed on and Screen and sound under it when the feature is available.
     func testPreviewRendersTheLidComfortRows() {
-        func height(comfort: Bool) -> CGFloat {
+        func height(comfort: Bool, row: QuickPresets.Row) -> CGFloat {
             let r = rig(comfort: comfort); defer { r.cleanup() }
-            let view = QuickPresetsPreview(model: r.model, presets: r.model.quickPresets.presets, focus: .sleepTimer)
+            let view = PassiveQuickPanelPreview(model: r.model, presets: r.model.quickPresets.presets,
+                                                follow: .init(row: row), showsEveryPresetRow: true)
             return NSHostingController(rootView: view).sizeThatFits(in: NSSize(width: 400, height: 4000)).height
         }
-        let with = height(comfort: true), without = height(comfort: false)
-        XCTAssertGreaterThan(with - without, 2 * 30, "a Screen and sound row under each lid switch")
+        for row in [QuickPresets.Row.sleepTimer, .keepAwake] {
+            XCTAssertGreaterThan(height(comfort: true, row: row) - height(comfort: false, row: row), 30, "Screen and sound, \(row)")
+        }
+    }
+
+    /// An edit switches the preview to the group's screen, also back to a screen the owner left by hand (the
+    /// generation changes even when the group does not).
+    func testPreviewFollowsEveryEdit() async throws {
+        let r = rig(); defer { r.cleanup() }
+        let driver = FollowDriver()
+        let host = NSHostingView(rootView: FollowHost(model: r.model, driver: driver))
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 340, height: 900), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        func drawn(after change: () -> Void) async -> Set<String> {
+            RenderProbe.isEnabled = true; RenderProbe.reset()
+            change()
+            for _ in 0..<10 { host.layoutSubtreeIfNeeded(); host.display(); try? await Task.sleep(for: .milliseconds(40)) }
+            RenderProbe.isEnabled = false
+            return Set(RenderProbe.counts.keys.filter { $0.hasPrefix("PassiveQuickPanelPreview.") })
+        }
+        defer { RenderProbe.isEnabled = false }
+        let start = await drawn { host.needsDisplay = true; host.rootView = FollowHost(model: r.model, driver: driver) }
+        XCTAssertTrue(start.isSubset(of: ["PassiveQuickPanelPreview.overview"]), "\(start)")
+        let timer = await drawn { driver.follow = .init(row: .sleepTimer, generation: 1) }
+        XCTAssertTrue(timer.contains("PassiveQuickPanelPreview.awake.timer"), "\(timer)")
+        let awake = await drawn { driver.follow = .init(row: .awakeUntilCharge, generation: 2) }
+        XCTAssertTrue(awake.contains("PassiveQuickPanelPreview.awake.awake"), "\(awake)")
+        let back = await drawn { driver.follow = .init(row: .overviewAwake, generation: 3) }
+        XCTAssertTrue(back.contains("PassiveQuickPanelPreview.overview"), "\(back)")
+        XCTAssertFalse(r.model.keepAwake.hasOwnedAssertion, "the preview never starts a control")
+        XCTAssertFalse(r.model.sleepTimer.isActive)
+    }
+
+    /// The editor's body is rebuilt when the side-by-side breakpoint is crossed, not on every point of a resize.
+    func testEditorRebuildsOnlyAtTheBreakpoint() async throws {
+        let r = rig(); defer { r.cleanup() }
+        let host = NSHostingView(rootView: QuickPresetsEditor(model: r.model).environment(\.locale, L10n.locale))
+        host.sizingOptions = []
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 1000, height: 1400), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close(); RenderProbe.isEnabled = false }
+        func resize(through widths: [CGFloat]) async -> Int {
+            for _ in 0..<5 { host.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(30)) }
+            RenderProbe.isEnabled = true; RenderProbe.reset()
+            for width in widths {
+                window.setContentSize(NSSize(width: width, height: 1400))
+                host.layoutSubtreeIfNeeded()
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+            for _ in 0..<5 { host.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(30)) }
+            RenderProbe.isEnabled = false
+            return RenderProbe.counts["QuickPresetsEditor", default: 0]
+        }
+        let wide = await resize(through: stride(from: 1000, through: 1200, by: 10).map { CGFloat($0) })
+        XCTAssertEqual(wide, 0, "resizing while wide rebuilds nothing")
+        let crossing = await resize(through: [800, 760, 739, 700])
+        XCTAssertGreaterThan(crossing, 0, "crossing the breakpoint rebuilds the layout")
+        let narrow = await resize(through: stride(from: 700, through: 600, by: -10).map { CGFloat($0) })
+        XCTAssertEqual(narrow, 0, "resizing while narrow rebuilds nothing")
     }
 
     // MARK: Gallery
 
     /// PNGs for the owner, written only when `TILVERO_RENDER_PNG_DIR` is set (display must be awake; windows flash on
-    /// screen): the Sleep presets page in the real window shell at the narrowest window, the default size and wide, and
-    /// the preview panels alone with each group focused. Russian, light.
+    /// screen): the Sleep presets page in the real window shell at the narrowest window, the default size and wide;
+    /// the preview alone on the screen of each group; the builder with its preview (blue switches) and an open chart
+    /// block at the builder's minimum. Russian, light.
     func testPresetsPageGallery() async throws {
         guard let path = ProcessInfo.processInfo.environment["TILVERO_RENDER_PNG_DIR"] else { throw XCTSkip("TILVERO_RENDER_PNG_DIR is not set") }
         let output = URL(fileURLWithPath: path, isDirectory: true)
@@ -176,22 +245,18 @@ private final class InertClamshell: LidComfortClamshell, @unchecked Sendable {
             try process.run(); process.waitUntilExit()
             window.close()
         }
-
-        let widths: [(String, CGFloat)] = [("narrowest", MainWindowController.minimumSize.width),
-                                           ("default", MainWindowController.defaultSize.width), ("wide", 1500)]
-        for (name, width) in widths {
-            let height: CGFloat = 1500
+        func shell<Content: View>(width: CGFloat, height: CGFloat, name: String, @ViewBuilder _ content: () -> Content) async throws {
             let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: width, height: height),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                   backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             MainWindowController.configure(window)
             window.appearance = NSAppearance(named: .aqua)
+            let page = content()
             let root = WindowThemeResolver {
                 WindowShell(model: model) {
                     WindowTabbedPage { SettingsTabPicker(selection: .constant(.quickPanel), tabs: SettingsPage.allCases) } content: {
-                        SettingsScroll { QuickMenuSettingsEditor(model: model, page: .presets) }
-                            .background { WindowCanvas().ignoresSafeArea() }
+                        SettingsScroll { page }.background { WindowCanvas().ignoresSafeArea() }
                     }
                     .navigationTitle(WindowSection.entry(.settings).title)
                 }
@@ -201,23 +266,53 @@ private final class InertClamshell: LidComfortClamshell, @unchecked Sendable {
             host.sizingOptions = []
             window.contentView = host
             window.setContentSize(NSSize(width: width, height: height))
-            try await capture(window, "settings-sleep-presets-ru-\(name)-\(Int(width)).png")
+            try await capture(window, name)
         }
 
-        for focus in [QuickPresets.Row.sleepTimer, .keepAwake, .overviewAwake] {
-            for columns in [1, 2] {
-                let view = QuickPresetsPreview(model: model, presets: model.quickPresets.presets, focus: focus, columns: columns)
-                    .padding(24).background(WindowCanvas()).environment(\.locale, L10n.locale).font(.system(size: 13))
-                let host = NSHostingView(rootView: view)
-                let size = host.fittingSize
-                let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: size.width, height: size.height),
-                                      styleMask: [.borderless], backing: .buffered, defer: false)
-                window.isReleasedWhenClosed = false
-                window.appearance = NSAppearance(named: .aqua)
-                window.contentView = host
-                try await capture(window, "presets-preview-ru-\(columns)col-focus-\(focus.rawValue).png")
+        let widths: [(String, CGFloat)] = [("narrowest", MainWindowController.minimumSize.width),
+                                           ("default", MainWindowController.defaultSize.width), ("wide", 1500)]
+        for (name, width) in widths {
+            try await shell(width: width, height: 1500, name: "settings-sleep-presets-ru-\(name)-\(Int(width)).png") {
+                QuickMenuSettingsEditor(model: model, page: .presets)
             }
         }
+        try await shell(width: MainWindowController.defaultSize.width, height: 1500, name: "settings-sleep-presets-ru-default-editing-awake.png") {
+            QuickMenuSettingsEditor(model: model, page: .presets, presetDraft: QuickPresetDurationDraft(row: .keepAwake, index: 0, hours: "0", minutes: "20"))
+        }
+
+        for row in QuickPresets.Row.allCases {
+            let view = QuickPresetsPreview(model: model, presets: model.quickPresets.presets, follow: .init(row: row))
+                .padding(24).background(WindowCanvas()).tint(WindowTheme.accent)   // inside the window's green tint, as in the app
+                .environment(\.locale, L10n.locale).font(.system(size: 13))
+            let host = NSHostingView(rootView: view)
+            let size = host.fittingSize
+            let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: size.width, height: size.height),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: .aqua)
+            window.contentView = host
+            try await capture(window, "presets-preview-ru-\(row.rawValue).png")
+        }
+
+        // The Overview blocks builder: its preview on Sleep (blue switches), and an open chart block at the minimum.
+        var prefs = OverviewPreferences(); prefs.apply(.minimum); prefs.add(.temperature)
+        model.overviewPreferences = prefs
+        let chrome = WindowColumn.inset(progress: 0) + WindowTheme.pagePadding.leading + WindowTheme.pagePadding.trailing
+        let minimum = (chrome + QuickPanelBuilder.wideWidth(prefs)).rounded(.up)
+        try await shell(width: minimum, height: 1100, name: "settings-blocks-ru-minimum-open-temperature-\(Int(minimum)).png") {
+            QuickPanelBuilder(model: model, expanded: .temperature)
+        }
+        let view = PassiveQuickPanelPreview(model: model, section: .awake)
+            .padding(24).background(WindowCanvas()).tint(WindowTheme.accent)
+            .environment(\.locale, L10n.locale).font(.system(size: 13))
+        let host = NSHostingView(rootView: view)
+        let size = host.fittingSize
+        let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: size.width, height: size.height), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .aqua)
+        window.contentView = host
+        try await capture(window, "builder-preview-ru-sleep.png")
         XCTAssertFalse(model.keepAwake.hasOwnedAssertion)
+        XCTAssertFalse(model.sleepTimer.isActive)
     }
 }

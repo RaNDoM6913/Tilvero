@@ -12,14 +12,21 @@ import PowerCore
     var allowsAwakeActions = false
     /// Opens the Sleep page from the Keep Awake block; `nil` in the passive preview.
     var openSleep: (@MainActor () -> Void)?
+    /// The Sleep presets editor's draft Keep Awake strip; `nil` reads the saved one.
+    var awakePresets: [Int]? = nil
+    /// The Sleep presets preview keeps the Keep Awake strip in view even when the block is hidden (it is added last).
+    var showsKeepAwake = false
+    static func items(visible: [OverviewMetric], showsKeepAwake: Bool) -> [OverviewMetric] {
+        showsKeepAwake && !visible.contains(.keepAwake) ? visible + [.keepAwake] : visible
+    }
     var body: some View {
         let _ = RenderProbe.hit("OverviewMetricsPanel")
         VStack(alignment: .leading, spacing: 12) {
-            ForEach(model.visibleOverviewMetrics) { item in
+            ForEach(Self.items(visible: model.visibleOverviewMetrics, showsKeepAwake: showsKeepAwake)) { item in
                 Group {
                 switch item {
                 case .forecast: OverviewForecastBlock(model: model)
-                case .keepAwake: OverviewKeepAwake(model: model, openSleep: openSleep).id(model.language)
+                case .keepAwake: OverviewKeepAwake(model: model, presets: awakePresets, openSleep: openSleep).id(model.language)
                 case .power: PowerMetricCard(model: model, title: "Battery power", symbol: "bolt", id: "038", style: model.overviewPreferences.chartStyle(for: .power))
                 case .temperature: PowerMetricCard(model: model, title: "Temperature", symbol: "thermometer.medium", id: "039", color: .red, style: model.overviewPreferences.chartStyle(for: .temperature))
                 case .applications: ProcessActivityPanel(model: model, compact: true, allowsNavigation: allowsAwakeActions).id(model.language)
