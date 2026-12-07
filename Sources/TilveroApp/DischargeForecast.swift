@@ -27,7 +27,7 @@ enum DischargeForecast {
     /// An app relaunch inside a discharge: the history starts a new segment, but nothing was missed when the gap was
     /// this short and the clocks agree, so the forecast may continue across it. Other boundaries (sleep, battery
     /// replacement, clock change, offline) always end the observed discharge.
-    struct LaunchBoundary: Sendable {
+    struct LaunchBoundary: Sendable, Equatable {
         let start: Date
         let end: Date
         func joins(older: Date, newer: Date) -> Bool {

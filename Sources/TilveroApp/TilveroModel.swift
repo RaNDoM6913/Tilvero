@@ -122,7 +122,7 @@ final class TilveroModel {
     var notice: String? { notices.current()?.text }
     private(set) var isApplying = false
     private(set) var storeError: String?
-    private(set) var history: [HistorySample] = [] { didSet { seriesCacheKey = nil } }
+    private(set) var history: [HistorySample] = [] { didSet { seriesCacheKey = nil; forecastCacheKey = nil } }
     private(set) var historySummary: HistorySummary?
     /// What History.sqlite and its WAL occupy against the store's ceiling; nil until the store has been read.
     private(set) var historyStorage: HistoryStorageUsage?
@@ -959,14 +959,54 @@ final class TilveroModel {
         seriesCache[id] = series
         return series
     }
+    /// Everything `dischargeForecast` reads: the snapshot time and its current-reading gates, the history (count plus
+    /// its newest sample, as in `RecordedKey`) and the launch boundaries from the summary.
+    private struct ForecastCacheKey: Equatable {
+        let collectedAt: Date
+        let percent: Int?
+        let fresh: Bool
+        let onBattery: Bool
+        let count: Int
+        let lastSampleID: UUID?
+        let lastSampleAt: Date?
+        let launches: [DischargeForecast.LaunchBoundary]
+    }
+    @ObservationIgnored private var forecastCacheKey: ForecastCacheKey?
+    @ObservationIgnored private var forecastCache: DischargeForecast.Estimate?
+    /// How many times the forecast was actually estimated (not read from the cache); tests assert it.
+    @ObservationIgnored private(set) var dischargeForecastComputations = 0
+    /// Overview, Charging and the quick-menu metrics read the forecast on every body evaluation; the estimate walks the
+    /// whole in-memory week, so it is memoised until one of its inputs changes. Plain storage: filling it never
+    /// schedules a view update.
     var dischargeForecast: DischargeForecast.Estimate? {
         guard !isDemo else { return nil }
+        let current = DischargeForecast.currentInputs(snapshot)
+        let key = ForecastCacheKey(collectedAt: snapshot.collectedAt, percent: current.percent, fresh: current.fresh,
+                                   onBattery: current.onBattery, count: history.count, lastSampleID: history.last?.id,
+                                   lastSampleAt: history.last?.collectedAt, launches: launchBoundaries)
+        if key == forecastCacheKey { return forecastCache }
+        let estimate = Self.estimateForecast(history: history, snapshot: snapshot, launches: key.launches)
+        dischargeForecastComputations += 1
+        forecastCache = estimate
+        forecastCacheKey = key
+        return estimate
+    }
+    private var launchBoundaries: [DischargeForecast.LaunchBoundary] {
+        (historySummary?.gaps ?? []).filter { $0.reason == .launch }.map { .init(start: $0.start, end: $0.end) }
+    }
+    /// The uncached estimate; `dischargeForecast` must always equal it.
+    static func estimateForecast(history: [HistorySample], snapshot: BatterySnapshot,
+                                 launches: [DischargeForecast.LaunchBoundary]) -> DischargeForecast.Estimate? {
         let current = DischargeForecast.currentInputs(snapshot)
         return DischargeForecast.estimate(history.map {
             .init(date: $0.collectedAt, percent: $0.chargePercent, segment: $0.segmentID.uuidString,
                   externalPower: $0.isExternalPower, charging: $0.isCharging, monotonic: $0.monotonicTime, aggregate: $0.isAggregate)
         }, currentPercent: current.percent, currentFresh: current.fresh, onBattery: current.onBattery, now: snapshot.collectedAt,
-           launches: (historySummary?.gaps ?? []).filter { $0.reason == .launch }.map { .init(start: $0.start, end: $0.end) })
+           launches: launches)
+    }
+    /// Tests: the forecast computed from scratch from the model's current state.
+    var uncachedDischargeForecastForTesting: DischargeForecast.Estimate? {
+        isDemo ? nil : Self.estimateForecast(history: history, snapshot: snapshot, launches: launchBoundaries)
     }
     var chargeText: String {
         guard snapshot.chargePercent.availability == .available || snapshot.chargePercent.freshness == .stale else { return "—" }
@@ -1787,24 +1827,29 @@ final class TilveroModel {
         let epoch = historyEpoch
         do {
             let weekStart = now.addingTimeInterval(-7 * 86400)
+            var appended: [HistorySample] = [], week: [HistorySample]?
             if incremental, let last = history.last, let lastFull = lastFullHistoryReload, now.timeIntervalSince(lastFull) < 1800 {
                 let seen = Set(history.suffix(8).map(\.id))
                 let fresh = try await store.samples(since: last.collectedAt, readingsSince: now.addingTimeInterval(-3 * 3600))
                 guard epoch == historyEpoch else { return }
-                let appended = fresh.filter { !seen.contains($0.id) && $0.collectedAt >= last.collectedAt }
-                if !appended.isEmpty {
-                    history = history.filter { $0.collectedAt >= weekStart } + appended
-                }
+                appended = fresh.filter { !seen.contains($0.id) && $0.collectedAt >= last.collectedAt }
             } else {
-                let week = try await store.samples(since: weekStart, readingsSince: now.addingTimeInterval(-3 * 3600))
+                week = try await store.samples(since: weekStart, readingsSince: now.addingTimeInterval(-3 * 3600))
                 guard epoch == historyEpoch else { return }
-                history = week
-                lastFullHistoryReload = now
             }
             // nil while a migrated store is still backfilling: the summary stays unavailable, never partial.
-            let summary = try await store.summaryIfReady()
+            // Read before the samples are published, so no render sees a new segment without the gap that explains it
+            // (the forecast joins a relaunch only through the summary's launch gap).
+            let summary: Result<HistorySummary?, Error>
+            do { summary = .success(try await store.summaryIfReady()) } catch { summary = .failure(error) }
             guard epoch == historyEpoch else { return }
-            if let summary { historySummary = summary }
+            if let week {
+                history = week
+                lastFullHistoryReload = now
+            } else if !appended.isEmpty {
+                history = history.filter { $0.collectedAt >= weekStart } + appended
+            }
+            if let ready = try summary.get() { historySummary = ready }
             // Republished only when the shown megabytes change, not on every record.
             if let usage = try? await store.storageUsage(), epoch == historyEpoch,
                usage.megabytes != historyStorage?.megabytes || usage.limitBytes != historyStorage?.limitBytes {
