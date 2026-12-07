@@ -194,9 +194,10 @@ import PowerCore
         XCTAssertEqual(grid[1][1].maxX, narrowest, accuracy: 0.5, "the columns fill the row")
     }
 
-    /// «Можно добавить» (Russian, default hidden blocks) in a stacked builder: two equal columns in order; a chip too
-    /// long for half the row takes the whole row alone, and a short chip before it keeps its column width.
-    func testAddChipsFormTwoColumnsWithLongChipsAlone() throws {
+    /// «Можно добавить» (Russian, default hidden blocks) in a stacked builder: two equal columns; short chips always
+    /// pair up (one odd short chip may stay alone, on the last row), and a chip too long for half the row takes the
+    /// whole row alone.
+    func testAddChipsPairShortChipsAndLongChipsAlone() throws {
         let suite = TestDefaults.name("NarrowChips"), preferences = TestDefaults.defaults(suite)
         defer { TestDefaults.remove(suite) }
         let model = TilveroModel(isDemo: true, preferences: preferences)
@@ -212,24 +213,25 @@ import PowerCore
         XCTAssertLessThan(page, QuickPanelBuilder.wideWidth(model.overviewPreferences), "stacked layout")
         let content = page - 2 * WindowTheme.tilePadding
         let column = (content - OverviewAddChip.spacing) / 2
-        XCTAssertTrue(ideal.contains { $0 > column } && ideal.contains { $0 <= column }, "the fixture has long and short chips")
-        // Expected rows from the order: pairs of short chips; a long chip alone (a short chip before it stays alone too).
-        var expected: [[Bool]] = [], pair: [Bool] = []   // per row: true = a long chip filling the row
-        for width in ideal {
-            if width > column { if !pair.isEmpty { expected.append(pair); pair = [] }; expected.append([true]) }
-            else { pair.append(false); if pair.count == 2 { expected.append(pair); pair = [] } }
-        }
-        if !pair.isEmpty { expected.append(pair) }
+        let short = ideal.filter { $0 <= column }.count, long = ideal.count - short
+        XCTAssertGreaterThanOrEqual(short, 3, "the fixture has short chips to pair"); XCTAssertGreaterThan(long, 0, "and a long chip")
+        // The fixture puts a long chip between short ones, where the order-keeping grid strands a short chip alone.
+        XCTAssertTrue(BuilderPairGrid.rows(widths: ideal, column: column, pairsShortItems: false)
+            .dropLast().contains { $0.count == 1 && ideal[$0[0]] <= column }, "order alone would leave a short chip alone mid-grid")
         let rows = shapes(Chips(model: model), width: content)
-        XCTAssertEqual(rows.map(\.count), expected.map(\.count), "rows of the chip grid")
-        guard rows.map(\.count) == expected.map(\.count) else { return }
-        for (row, kinds) in zip(rows, expected) {
-            for (index, (chip, long)) in zip(row, kinds).enumerated() {
-                XCTAssertEqual(chip.width, long ? content : column, accuracy: 1, long ? "a long chip fills its row" : "a chip fills its column")
+        XCTAssertEqual(rows.joined().count, ideal.count)
+        XCTAssertEqual(rows.filter { $0.count == 2 }.count, short / 2, "every short chip but an odd one has a partner")
+        XCTAssertEqual(rows.filter { $0.count == 1 }.count, long + short % 2)
+        for (number, row) in rows.enumerated() {
+            for (index, chip) in row.enumerated() {
                 XCTAssertEqual(chip.minX, CGFloat(index) * (column + OverviewAddChip.spacing), accuracy: 1)
+                if row.count == 2 { XCTAssertEqual(chip.width, column, accuracy: 1, "a paired chip fills its column") }
+                else if chip.width < content - 1 {
+                    XCTAssertEqual(chip.width, column, accuracy: 1)
+                    XCTAssertEqual(number, rows.count - 1, "the one short chip left alone comes last")
+                } else { XCTAssertEqual(chip.width, content, accuracy: 1, "a long chip fills its row") }
             }
         }
-        XCTAssertTrue(expected.contains([false, false]) && expected.contains([true]), "both kinds of rows are covered")
     }
 
     /// The pure arrangement: one row when it fits, pairs otherwise, a long item alone, order kept.
@@ -242,6 +244,40 @@ import PowerCore
         XCTAssertEqual(grid.map(\.width), [100, 100, 208, 100])
         let chips = BuilderPairGrid.frames(width: 208, sizes: [sizes[0], sizes[2], sizes[1], sizes[3]], spacing: 8, singleRowWhenFits: false)
         XCTAssertEqual(chips.map(\.minY), [0, 38, 76, 76]); XCTAssertEqual(chips.map(\.width), [100, 208, 100, 100])
+        // Short items paired past a long one: the long row goes first, the waiting short item pairs with the next.
+        let paired = BuilderPairGrid.frames(width: 208, sizes: [sizes[0], sizes[2], sizes[1], sizes[3]], spacing: 8,
+                                            singleRowWhenFits: false, pairsShortItems: true)
+        XCTAssertEqual(paired.map(\.minY), [38, 0, 38, 76]); XCTAssertEqual(paired.map(\.minX), [0, 0, 108, 0])
+        XCTAssertEqual(paired.map(\.width), [100, 208, 100, 100])
+    }
+
+    /// Pairing short chips (column 100): pairs in their relative order, long items alone in theirs, an odd short item
+    /// last; without pairing, the order is kept and short items get stranded next to long ones.
+    func testPairGridPairsShortItems() {
+        func rows(_ widths: [CGFloat], pairing: Bool = true) -> [[Int]] { BuilderPairGrid.rows(widths: widths, column: 100, pairsShortItems: pairing) }
+        let L: CGFloat = 150, S: CGFloat = 60
+        // Pairs and a long item between two short ones.
+        XCTAssertEqual(rows([S, L, S]), [[1], [0, 2]])
+        XCTAssertEqual(rows([S, L, S], pairing: false), [[0], [1], [2]], "the old order-keeping grid strands both")
+        // The Russian default shape: short, short, long, short, long, short, short.
+        XCTAssertEqual(rows([S, S, L, S, L, S, S]), [[0, 1], [2], [4], [3, 5], [6]])
+        XCTAssertEqual(rows([S, S, L, S, L, S, S], pairing: false), [[0, 1], [2], [3], [4], [5, 6]])
+        // An odd leftover short item goes last, even after long rows.
+        XCTAssertEqual(rows([S, S, S, L, L]), [[0, 1], [3], [4], [2]])
+        // Long items alone, in order; the boundary (exactly half) counts as short.
+        XCTAssertEqual(rows([L, L]), [[0], [1]])
+        XCTAssertEqual(rows([100, 100.4, 101]), [[0, 1], [2]])
+        XCTAssertEqual(rows([]), [])
+        // At most one short item alone, and only on the last row, for every mix of up to 8 items.
+        for mask in 0..<(1 << 8) {
+            let widths = (0..<8).map { mask & (1 << $0) != 0 ? L : S }
+            let result = rows(widths)
+            XCTAssertEqual(result.joined().sorted(), Array(widths.indices))
+            let lonelyShort = result.indices.filter { result[$0].count == 1 && widths[result[$0][0]] <= 100 }
+            XCTAssertLessThanOrEqual(lonelyShort.count, 1); if let last = lonelyShort.first { XCTAssertEqual(last, result.count - 1) }
+            XCTAssertEqual(result.joined().filter { widths[$0] <= 100 }, widths.indices.filter { widths[$0] <= 100 }, "short order kept")
+            XCTAssertEqual(result.joined().filter { widths[$0] > 100 }, widths.indices.filter { widths[$0] > 100 }, "long order kept")
+        }
     }
 
     /// PNGs of the real composited window for the owner, written only when `TILVERO_RENDER_PNG_DIR` is set (display must

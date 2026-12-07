@@ -183,6 +183,19 @@ private final class InertClamshell: LidComfortClamshell, @unchecked Sendable {
         XCTAssertTrue(awake.contains("PassiveQuickPanelPreview.awake.awake"), "\(awake)")
         let back = await drawn { driver.follow = .init(row: .overviewAwake, generation: 3) }
         XCTAssertTrue(back.contains("PassiveQuickPanelPreview.overview"), "\(back)")
+        // The case the generation exists for: the owner edits a group, leaves its screen with the preview's own tabs,
+        // then edits the same group again; the request repeats the row, so only the new generation brings it back.
+        let edited = await drawn { driver.follow = .init(row: .sleepTimer, generation: 4) }
+        XCTAssertTrue(edited.contains("PassiveQuickPanelPreview.awake.timer"), "\(edited)")
+        func descendants(_ view: NSView) -> [NSView] { view.subviews + view.subviews.flatMap(descendants) }
+        let tabs = try XCTUnwrap(descendants(host).compactMap { $0 as? NSSegmentedControl }.first { $0.accessibilityIdentifier() == "quick.tabs" })
+        let left = await drawn {
+            tabs.selectedSegment = try! XCTUnwrap(QuickPanelSection.visible.firstIndex(of: .overview))
+            _ = tabs.sendAction(tabs.action, to: tabs.target)
+        }
+        XCTAssertTrue(left.contains("PassiveQuickPanelPreview.overview"), "the owner's tab click shows Overview: \(left)")
+        let again = await drawn { driver.follow = .init(row: .sleepTimer, generation: 5) }
+        XCTAssertTrue(again.contains("PassiveQuickPanelPreview.awake.timer"), "the same group's next edit jumps back: \(again)")
         XCTAssertFalse(r.model.keepAwake.hasOwnedAssertion, "the preview never starts a control")
         XCTAssertFalse(r.model.sleepTimer.isActive)
     }

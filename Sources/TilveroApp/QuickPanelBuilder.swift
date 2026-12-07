@@ -199,7 +199,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
                         Divider()
                         if model.sleepTimer.isActive { SleepTimerActiveRow(model: model) }
                         if model.keepAwake.hasOwnedAssertion, model.overviewPreferences.hidden.contains(.keepAwake) { passiveSession }
-                        OverviewMetricsPanel(model: model, awakePresets: presets?.overviewAwake, showsKeepAwake: showsEveryPresetRow)
+                        // `openSleep` only draws the round «›» the popover has; the inert host never fires it.
+                        OverviewMetricsPanel(model: model, openSleep: {}, awakePresets: presets?.overviewAwake, showsKeepAwake: showsEveryPresetRow)
                     case .charge:
                         // The real charge page (it only reads on appearance; nothing here can be pressed, so it never applies).
                         if !model.isDemo && model.usesNativeCharge { QuickNativeChargePanel(model: model) } else { charge }
@@ -584,12 +585,13 @@ final class InertHostingView<Content: View>: NSHostingView<Content> {
     }
 }
 
-/// «Можно добавить»: the hidden blocks as chips in two equal columns (`BuilderPairGrid`), in their order.
+/// «Можно добавить»: the hidden blocks as chips in two equal columns (`BuilderPairGrid`); short chips pair up so none
+/// sits alone on a row while another short chip exists (owner decision 2026-12-07), long chips take a row each.
 @MainActor struct OverviewAddChips: View {
     @Bindable var model: TilveroModel
     let namespace: Namespace.ID
     var body: some View {
-        BuilderPairGrid(spacing: OverviewAddChip.spacing) {
+        BuilderPairGrid(spacing: OverviewAddChip.spacing, pairsShortItems: true) {
             ForEach(model.overviewPreferences.available) { item in
                 OverviewAddChip(item: item) { withAnimation(OverviewBlockList.settle) { model.overviewPreferences.add(item) } }
                     .matchedGeometryEffect(id: item, in: namespace)
@@ -672,20 +674,24 @@ final class InertHostingView<Content: View>: NSHostingView<Content> {
 
 /// The builder's tidy rows (owner request 2026-12-07). With `singleRowWhenFits` every item sits in one row at its
 /// natural width while that row fits. Otherwise items go two per row in equal half-width columns, each filling its
-/// column; an item whose natural width exceeds half the row takes a whole row alone. Order is kept.
+/// column; an item whose natural width exceeds half the row takes a whole row alone. Order is kept, unless
+/// `pairsShortItems` lets a short item wait for the next short one past long rows (`rows(widths:column:pairsShortItems:)`).
+/// The arrangement is a pure function of the natural widths and the row width, so it only changes when the items or
+/// the column width change: nothing reshuffles while the rest of the page moves.
 struct BuilderPairGrid: Layout {
     var spacing: CGFloat = 8
     var singleRowWhenFits = false
+    var pairsShortItems = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
         let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? Self.idealWidth(sizes, spacing: spacing, singleRowWhenFits: singleRowWhenFits)
-        let frames = Self.frames(width: width, sizes: sizes, spacing: spacing, singleRowWhenFits: singleRowWhenFits)
+        let frames = Self.frames(width: width, sizes: sizes, spacing: spacing, singleRowWhenFits: singleRowWhenFits, pairsShortItems: pairsShortItems)
         return CGSize(width: width, height: frames.map(\.maxY).max() ?? 0)
     }
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
-        for (index, frame) in Self.frames(width: bounds.width, sizes: sizes, spacing: spacing, singleRowWhenFits: singleRowWhenFits).enumerated() {
+        for (index, frame) in Self.frames(width: bounds.width, sizes: sizes, spacing: spacing, singleRowWhenFits: singleRowWhenFits, pairsShortItems: pairsShortItems).enumerated() {
             subviews[index].place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
                                   proposal: ProposedViewSize(width: frame.width, height: frame.height))
         }
@@ -696,24 +702,14 @@ struct BuilderPairGrid: Layout {
         return 2 * (sizes.map(\.width).max() ?? 0) + spacing
     }
     /// Each item's frame (by index) in a row of `width`. Pure, so the arrangement is testable without rendering.
-    static func frames(width: CGFloat, sizes: [CGSize], spacing: CGFloat, singleRowWhenFits: Bool) -> [CGRect] {
+    static func frames(width: CGFloat, sizes: [CGSize], spacing: CGFloat, singleRowWhenFits: Bool, pairsShortItems: Bool = false) -> [CGRect] {
         guard !sizes.isEmpty else { return [] }
         if singleRowWhenFits, idealWidth(sizes, spacing: spacing, singleRowWhenFits: true) <= width + 0.5 {
             var x: CGFloat = 0
             return sizes.map { size in defer { x += size.width + spacing }; return CGRect(x: x, y: 0, width: size.width, height: size.height) }
         }
         let column = max(0, (width - spacing) / 2)
-        var rows: [[Int]] = [], pair: [Int] = []
-        for index in sizes.indices {
-            if sizes[index].width > column + 0.5 {
-                if !pair.isEmpty { rows.append(pair); pair = [] }
-                rows.append([index])
-            } else {
-                pair.append(index)
-                if pair.count == 2 { rows.append(pair); pair = [] }
-            }
-        }
-        if !pair.isEmpty { rows.append(pair) }
+        let rows = rows(widths: sizes.map(\.width), column: column, pairsShortItems: pairsShortItems)
         var frames = Array(repeating: CGRect.zero, count: sizes.count), y: CGFloat = 0
         for row in rows {
             let height = row.map { sizes[$0].height }.max() ?? 0
@@ -724,6 +720,24 @@ struct BuilderPairGrid: Layout {
             y += height + spacing
         }
         return frames
+    }
+    /// Rows of item indices. A "short" item fits a column (`width <= column`); a long item gets a row alone. Without
+    /// `pairsShortItems` the order is kept and a short item before a long one stays alone. With it, a short item waits
+    /// for the next short one (long rows go out in their place meanwhile), so short items always pair, relative order
+    /// kept in both kinds; an odd last short item goes on the last row alone.
+    static func rows(widths: [CGFloat], column: CGFloat, pairsShortItems: Bool) -> [[Int]] {
+        var rows: [[Int]] = [], pair: [Int] = []
+        for index in widths.indices {
+            if widths[index] > column + 0.5 {
+                if !pair.isEmpty && !pairsShortItems { rows.append(pair); pair = [] }
+                rows.append([index])
+            } else {
+                pair.append(index)
+                if pair.count == 2 { rows.append(pair); pair = [] }
+            }
+        }
+        if !pair.isEmpty { rows.append(pair) }
+        return rows
     }
 }
 
