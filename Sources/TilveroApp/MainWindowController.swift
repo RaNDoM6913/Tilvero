@@ -5,7 +5,7 @@ import AppKit
 import SwiftUI
 import PowerCore
 
-/// Creates the redesigned main window (behind `FeatureFlags.newWindow`). The configuration is the one the lab renders
+/// Creates the main window. The configuration is the one the lab renders
 /// proved on macOS 27.2: full-size content, a unified `NSToolbar`, transparent title bar and the hosting view as
 /// content, so SwiftUI `navigationTitle` and `.toolbar` reach the window. No forced appearance: light and dark follow
 /// the system.

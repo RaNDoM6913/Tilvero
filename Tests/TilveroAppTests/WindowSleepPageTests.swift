@@ -100,7 +100,7 @@ private final class OpenLid: LidComfortClamshell, @unchecked Sendable {
                                         defaults: defaults, allowed: true)
         let model = TilveroModel(isDemo: false, preferences: defaults, historyURL: url, snapshotProvider: { current },
                                  sleepActivityProvider: { activity }, keepAwakeService: awake, sleepTimerService: timer,
-                                 lidSleepSystem: lid, lidComfortService: comfort, liveSampler: { nil }, newWindow: true)
+                                 lidSleepSystem: lid, lidComfortService: comfort, liveSampler: { nil })
         await model.refresh()
         await model.waitForHistoryWork()
         return SleepPageRig(model: model, timer: transport, awake: fixture, lid: lid, cleanup: {

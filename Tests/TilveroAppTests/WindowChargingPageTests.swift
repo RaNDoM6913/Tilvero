@@ -92,7 +92,7 @@ private actor MemoryChargeTransport: NativeChargeTransport {
         await native.refresh()
         let model = TilveroModel(isDemo: false, preferences: defaults, historyURL: url, snapshotProvider: { current },
                                  systemChargeLimitProvider: { _ in SystemChargeLimitObservation(limits: nil) },
-                                 nativeCharge: native, liveSampler: { nil }, newWindow: true, lowPowerMode: { false })
+                                 nativeCharge: native, liveSampler: { nil }, lowPowerMode: { false })
         await model.refresh()
         await model.waitForHistoryWork()
         return ChargingFixture(model: model, cleanup: {

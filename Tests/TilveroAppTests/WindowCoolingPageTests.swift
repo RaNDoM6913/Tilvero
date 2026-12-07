@@ -42,7 +42,7 @@ import PowerPersistence
                                       collectedAt: now, catalog: catalog, monotonicTime: base.monotonicTime,
                                       batteryIdentityToken: base.batteryIdentityToken)
         let model = TilveroModel(isDemo: false, preferences: defaults, historyURL: url, snapshotProvider: { current },
-                                 liveSampler: { nil }, newWindow: true)
+                                 liveSampler: { nil })
         await model.refresh()
         await model.waitForHistoryWork()
         return CoolingFixture(model: model, cleanup: {

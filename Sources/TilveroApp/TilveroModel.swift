@@ -630,7 +630,6 @@ final class TilveroModel {
          sideEffects: TilveroModelSideEffects? = nil,
          setupBundle: Bundle = .main,
          developmentFeatures: Bool = QuickPanelSection.showsDevelopmentSections,
-         newWindow: Bool? = FeatureFlags.newWindowOverride(),
          lowPowerMode: (@Sendable () -> Bool)? = nil) {
         updates = UpdateCheckService(identity: updateIdentity ?? .current(), defaults: preferences)
         self.updateLeaseDirectory = updateLeaseDirectory
@@ -703,8 +702,7 @@ final class TilveroModel {
         let setupIdentity = try? ReleaseIdentity.current(bundle: setupBundle)
         canShowSetup = !isDemo && setupIdentity?.isLaboratory == false && !closedLid.isFixture && !closedLid.isLiveTrial
         hasReviewedSetup = canShowSetup && preferences.bool(forKey: SetupRuntime.reviewedKey)
-        features = FeatureFlags.resolve(development: developmentFeatures, isDemo: isDemo, canShowSetup: canShowSetup,
-                                        newWindowOverride: newWindow)
+        features = FeatureFlags.resolve(development: developmentFeatures, isDemo: isDemo, canShowSetup: canShowSetup)
         let ordinaryAppID = setupBundle.bundleIdentifier == ReleaseIdentity.prototypeBundleIdentifier
             || setupBundle.bundleIdentifier == UpdateInstallConfiguration.productionBundleID
         let nativeSetupHost = canShowSetup && sideEffects == nil && ordinaryAppID

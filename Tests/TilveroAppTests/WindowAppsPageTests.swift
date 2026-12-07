@@ -158,10 +158,10 @@ private actor AppsProcessFixture {
         let fixture = AppsProcessFixture()
         let current = WindowFixture.snapshot(at: Date(), level: 72, minutesAgo: 0)
         let model = demo
-            ? TilveroModel(isDemo: true, preferences: defaults, newWindow: true)
+            ? TilveroModel(isDemo: true, preferences: defaults)
             : TilveroModel(isDemo: false, preferences: defaults, historyURL: root.appendingPathComponent("history.sqlite"),
                            snapshotProvider: { current }, processActivityProvider: { await fixture.read() },
-                           liveSampler: { nil }, newWindow: true)
+                           liveSampler: { nil })
         return (model, { model.stop(); TestDefaults.remove(suite); try? FileManager.default.removeItem(at: root) })
     }
 

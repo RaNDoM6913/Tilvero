@@ -40,7 +40,7 @@ import PowerCore
         XCTAssertFalse(model.canShowSetup)
         XCTAssertFalse(model.features.setupPage)
         XCTAssertFalse(SettingsTabs.visible(setupPage: model.features.setupPage).contains(.setup))
-        XCTAssertFalse(FeatureFlags.resolve(development: true, isDemo: true, canShowSetup: false, newWindowOverride: nil).setupPage)
+        XCTAssertFalse(FeatureFlags.resolve(development: true, isDemo: true, canShowSetup: false).setupPage)
     }
 
     func testTabTitlesUseTheRenamedKeys() {

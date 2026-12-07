@@ -4,7 +4,7 @@
 import SwiftUI
 import PowerCore
 
-/// The redesigned main window (direction C, behind `FeatureFlags.newWindow`): the glass column with the sections, the
+/// The redesigned main window (direction C): the glass column with the sections, the
 /// page beside it, unified toolbar.
 @MainActor struct MainWindowView: View {
     let model: TilveroModel

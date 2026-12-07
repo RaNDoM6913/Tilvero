@@ -12,39 +12,25 @@ import PowerCore
     // MARK: Feature flags
 
     func testFlagsPerBuildKind() {
-        let release = FeatureFlags.resolve(development: false, isDemo: false, canShowSetup: true, newWindowOverride: nil)
+        let release = FeatureFlags.resolve(development: false, isDemo: false, canShowSetup: true)
         XCTAssertEqual(release, FeatureFlags(modes: false, profilesAndSchedules: false, fanControls: false,
-                                             simulationControls: false, setupPage: true, newWindow: true))
-        let debug = FeatureFlags.resolve(development: true, isDemo: false, canShowSetup: true, newWindowOverride: nil)
-        XCTAssertTrue(debug.modes && debug.profilesAndSchedules && debug.newWindow)
+                                             simulationControls: false, setupPage: true))
+        let debug = FeatureFlags.resolve(development: true, isDemo: false, canShowSetup: true)
+        XCTAssertTrue(debug.modes && debug.profilesAndSchedules)
         XCTAssertEqual(debug.modes, debug.profilesAndSchedules, "Modes and profiles hide together")
-        let laboratory = FeatureFlags.resolve(development: true, isDemo: false, canShowSetup: false, newWindowOverride: nil)
+        let laboratory = FeatureFlags.resolve(development: true, isDemo: false, canShowSetup: false)
         XCTAssertFalse(laboratory.setupPage)
-        let demo = FeatureFlags.resolve(development: false, isDemo: true, canShowSetup: false, newWindowOverride: nil)
+        let demo = FeatureFlags.resolve(development: false, isDemo: true, canShowSetup: false)
         XCTAssertTrue(demo.simulationControls && demo.fanControls)
         XCTAssertFalse(demo.setupPage || demo.modes)
-        XCTAssertTrue(demo.newWindow, "the redesigned window is the default without the launch argument")
         XCTAssertFalse(release.fanControls, "a release shows no fan controls")
-        XCTAssertTrue(FeatureFlags.resolve(development: false, isDemo: false, canShowSetup: true, newWindowOverride: true).newWindow)
-        XCTAssertFalse(FeatureFlags.resolve(development: true, isDemo: false, canShowSetup: true, newWindowOverride: false).newWindow)
-        XCTAssertFalse(FeatureFlags.resolve(development: false, isDemo: false, canShowSetup: true, newWindowOverride: false).newWindow,
-                       "-TilveroNewWindow NO brings the old window back in a release build")
-    }
-
-    func testNewWindowOverrideReadsOnlyLaunchArguments() {
-        XCTAssertNil(FeatureFlags.newWindowOverride(arguments: [:]))
-        XCTAssertEqual(FeatureFlags.newWindowOverride(arguments: ["TilveroNewWindow": "YES"]), true)
-        XCTAssertEqual(FeatureFlags.newWindowOverride(arguments: ["TilveroNewWindow": "NO"]), false)
-        XCTAssertEqual(FeatureFlags.newWindowOverride(arguments: ["TilveroNewWindow": NSNumber(value: true)]), true)
-        XCTAssertNil(FeatureFlags.newWindowOverride(arguments: ["TilveroNewWindow": "maybe"]))
     }
 
     func testModelCarriesFlags() {
         let suite = TestDefaults.name("WindowFlags"), defaults = TestDefaults.defaults(suite)
         defer { TestDefaults.remove(suite) }
-        let model = TilveroModel(isDemo: true, preferences: defaults, developmentFeatures: false, newWindow: true)
+        let model = TilveroModel(isDemo: true, preferences: defaults, developmentFeatures: false)
         defer { model.stop() }
-        XCTAssertTrue(model.features.newWindow)
         XCTAssertTrue(model.features.simulationControls)
         XCTAssertEqual(model.features.modes, model.developmentFeatures)
     }

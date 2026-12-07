@@ -55,7 +55,7 @@ import PowerPersistence
                                       collectedAt: now, catalog: catalog(at: now), monotonicTime: 2_000_000,
                                       batteryIdentityToken: "fixture-battery")
         let model = TilveroModel(isDemo: false, preferences: defaults, historyURL: url, snapshotProvider: { current },
-                                 liveSampler: { nil }, newWindow: true)
+                                 liveSampler: { nil })
         await model.refresh()
         await model.waitForHistoryWork()
         return BatteryFixture(model: model, cleanup: {

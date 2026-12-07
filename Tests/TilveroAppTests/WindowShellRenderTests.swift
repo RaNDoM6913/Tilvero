@@ -52,7 +52,7 @@ import PowerPersistence
         try await store.close()
         let current = snapshot(at: now, level: 72, minutesAgo: 0)
         let model = TilveroModel(isDemo: false, preferences: defaults, historyURL: url, snapshotProvider: { current },
-                                 liveSampler: { nil }, newWindow: true)
+                                 liveSampler: { nil })
         await model.refresh()
         await model.waitForHistoryWork()
         return WindowFixture(model: model, defaults: defaults, cleanup: {

@@ -707,49 +707,25 @@ final class TilveroAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         escapeMonitor = nil
     }
 
-    private var isLabStudio: Bool {
-        #if TILVERO_LAB_STUDIO
-        true
-        #else
-        false
-        #endif
-    }
-
     private func showDetails() {
         // Setup presents and refreshes its own read-only facts.
         let observeControls = model.navigation.section != .settings || model.navigation.settingsPage != .setup
         if observeControls { try? model.keepAwake.reconcile() }
         closePopover(reason: "details opened")
-        if detailsWindow == nil, !isLabStudio, model.features.newWindow {
-            let window = MainWindowController.makeWindow(model: model)
-            window.delegate = self
-            detailsWindow = window
-            NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.syncDetailsVisibility() }
-            }
-        }
         if detailsWindow == nil {
             #if TILVERO_LAB_STUDIO
             let controller = NSHostingController(rootView: LabStudioWorkspace(session: sandbox, studio: studio))
-            #else
-            let controller = NSHostingController(rootView: BatteryInfoView(model: model))
-            #endif
             let window = NSWindow(contentViewController: controller)
-            #if TILVERO_LAB_STUDIO
             window.title = "Tilvero Lab"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window.setContentSize(NSSize(width: 1280, height: 820))
             window.minSize = NSSize(width: 1040, height: 640)
-            #else
-            window.title = AppIdentity.displayName
-            window.appearance = NSAppearance(named: .aqua)
-            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            window.setContentSize(NSSize(width: 940, height: 680))
-            window.minSize = NSSize(width: 760, height: 540)
-            #endif
             window.isReleasedWhenClosed = false
-            window.delegate = self
             window.center()
+            #else
+            let window = MainWindowController.makeWindow(model: model)
+            #endif
+            window.delegate = self
             detailsWindow = window
             NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
                 Task { @MainActor [weak self] in self?.syncDetailsVisibility() }
