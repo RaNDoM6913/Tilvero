@@ -16,6 +16,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 @MainActor struct QuickPanelBuilder: View {
     @Bindable var model: TilveroModel
     @State private var wide = true
+    @State private var lastWidth = WidthBox()
     /// The block whose settings are open, and the block under the pointer: both are outlined in the preview.
     @State private var expanded: OverviewMetric?
     @State private var hovered: OverviewMetric?
@@ -30,32 +31,58 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         // measured twice on every frame of a window resize or sidebar animation.
         let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
                           : AnyLayout(VStackLayout(alignment: .leading, spacing: 20))
-        let threshold = Self.wideWidth
+        let threshold = Self.wideWidth(model.overviewPreferences)
         layout {
-            WindowTile { controls }.frame(minWidth: Self.controlsMinWidth, idealWidth: 340, maxWidth: .infinity, alignment: .leading)
+            WindowTile { controls }
+                .frame(minWidth: Self.controlsMinWidth(model.overviewPreferences), idealWidth: 340, maxWidth: .infinity, alignment: .leading)
             preview.frame(width: QuickPanelMetrics.width)
         }
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: Bool.self) { $0.size.width >= threshold } action: { wide = $0 }
+        // The breakpoint moves when a block is shown or hidden; the width is kept outside the view's state, so a
+        // window resize re-renders nothing until the breakpoint is crossed.
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { lastWidth.value = $0 }
+        .onChange(of: threshold) { _, new in wide = lastWidth.value >= new }
     }
+    private final class WidthBox { var value: CGFloat = .infinity }
     /// Controls minimum + gap (24) + preview: below it the preview moves under the builder instead of squeezing it.
-    static var wideWidth: CGFloat { controlsMinWidth + 24 + QuickPanelMetrics.width }
-    /// The builder's narrowest width in the current language: the widest shown-block row (handle, icon, title,
-    /// settings, remove) or preset capsule, plus the tile padding, never under 300. Measured from the strings, so no
-    /// block title truncates and no capsule name wraps (owner report 2026-12-07: «Ми/ни/му/м» at the minimum width).
-    static var controlsMinWidth: CGFloat {
-        if let cached = minimumWidths[L10n.language] { return cached }
-        let regular = NSFont.systemFont(ofSize: 13), medium = NSFont.systemFont(ofSize: 13, weight: .medium)
-        func width(_ key: String, _ font: NSFont) -> CGFloat { (L10n.text(key) as NSString).size(withAttributes: [.font: font]).width }
-        // Row: padding 12 + handle 16 + gap 10 + icon 28 + gap 10 + title + spacer 8 + settings 24 + gap 10 + remove 24 + padding 12.
-        let row = (OverviewMetric.allCases.map { width($0.title, regular) }.max() ?? 0) + 154
-        // Capsule: padding 14 + symbol (≤ 20) + gap 6 + name + padding 14.
-        let capsule = ((OverviewLayoutPreset.allCases.map(\.title) + [OverviewPresetRow.customTitle]).map { width($0, medium) }.max() ?? 0) + 54
-        let value = max(300, (max(row, capsule) + 2 * WindowTheme.tilePadding).rounded(.up))
-        minimumWidths[L10n.language] = value
+    static func wideWidth(_ prefs: OverviewPreferences) -> CGFloat { controlsMinWidth(prefs) + 24 + QuickPanelMetrics.width }
+
+    // The builder's parts around their text, measured from the real views on macOS 27.2 (13 pt; the render test
+    // `NarrowSettingsRenderTests.testBuilderMinimumCoversTheRealViews` keeps these in step with the views).
+    /// Shown-block row without its title: padding 12 + handle 16 + 10 + icon 28 + 10 + title + 10 + spacer 8 + 10
+    /// + remove 24 + padding 12; a block with settings adds its button 24 + 10.
+    static let rowChrome: CGFloat = 140
+    static let rowSettingsButton: CGFloat = 34
+    /// «Можно добавить» chip without its title: padding 12 + plus + 6 + block symbol + 6 + padding 12.
+    static let chipChrome: CGFloat = 64
+    /// Preset capsule without its name: padding 14 + symbol (≤ 20) + 6 + padding 14.
+    static let capsuleChrome: CGFloat = 54
+    /// The builder's own lines (title, «Высота меню ≈ 600 / 1000 pt», the reset button) fit in this.
+    static let controlsFloor: CGFloat = 300
+
+    /// The builder's narrowest width for its current content in the current language: the widest shown-block row,
+    /// the widest chip, and two preset capsules side by side (the 2×2), plus the tile padding. Measured from the
+    /// strings, so no block title truncates and no name wraps. Russian, default layout (four blocks shown): row
+    /// «Мощность батареи» 296, chip «Мощность: общий график» 231, capsules «Минимум» 113 × 2 + 8 = 234, so
+    /// 296 + 32 = 328 pt and the breakpoint 328 + 24 + 340 = 692 pt of page. With every block shown the row
+    /// «Мощность: общий график» (339) sets 371 pt. Only shown blocks count, so a hidden long title never widens it.
+    static func controlsMinWidth(_ prefs: OverviewPreferences) -> CGFloat {
+        let row = prefs.visible.map { text($0.title, .regular) + rowChrome + ($0.hasSettings ? rowSettingsButton : 0) }.max() ?? 0
+        let chip = prefs.available.map { text($0.title, .regular) + chipChrome }.max() ?? 0
+        let capsule = (OverviewLayoutPreset.allCases.map(\.title) + [OverviewPresetRow.customTitle]).map { text($0, .medium) + capsuleChrome }.max() ?? 0
+        let pair = 2 * capsule + OverviewPresetRow.spacing
+        return max(controlsFloor, (max(row, chip, pair) + 2 * WindowTheme.tilePadding).rounded(.up))
+    }
+    /// Width of a localized string at 13 pt, cached per language.
+    private static func text(_ key: String, _ weight: NSFont.Weight) -> CGFloat {
+        let id = L10n.language + "|" + (weight == .medium ? "m" : "r") + "|" + key
+        if let cached = textWidths[id] { return cached }
+        let value = (L10n.text(key) as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: weight)]).width
+        textWidths[id] = value
         return value
     }
-    private static var minimumWidths: [String: CGFloat] = [:]
+    private static var textWidths: [String: CGFloat] = [:]
     /// Order and visibility return to their defaults.
     static func restoreLayoutDefaults(_ model: TilveroModel) { model.overviewPreferences = OverviewPreferences() }
     private var controls: some View {
@@ -74,12 +101,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             if prefs.available.isEmpty {
                 Text(L10n.text("Every block is in the menu.")).font(.callout).foregroundStyle(.secondary)
             } else {
-                QuickPresetFlow(spacing: 8) {
-                    ForEach(prefs.available) { item in
-                        OverviewAddChip(item: item) { withAnimation(spring) { model.overviewPreferences.add(item) } }
-                            .matchedGeometryEffect(id: item, in: blocks)
-                    }
-                }
+                OverviewAddChips(model: model, namespace: blocks)
             }
             OverviewHeightMeter(height: previewHeight)
             Button(L10n.text("Restore layout defaults")) {
@@ -428,8 +450,23 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     }
 }
 
+/// «Можно добавить»: the hidden blocks as chips in two equal columns (`BuilderPairGrid`), in their order.
+@MainActor struct OverviewAddChips: View {
+    @Bindable var model: TilveroModel
+    let namespace: Namespace.ID
+    var body: some View {
+        BuilderPairGrid(spacing: OverviewAddChip.spacing) {
+            ForEach(model.overviewPreferences.available) { item in
+                OverviewAddChip(item: item) { withAnimation(OverviewBlockList.settle) { model.overviewPreferences.add(item) } }
+                    .matchedGeometryEffect(id: item, in: namespace)
+            }
+        }
+    }
+}
+
 /// «Можно добавить»: a hidden block as a dashed chip; a click adds it to the end of the menu.
-@MainActor private struct OverviewAddChip: View {
+@MainActor struct OverviewAddChip: View {
+    static let spacing: CGFloat = 8
     let item: OverviewMetric
     let add: () -> Void
     var body: some View {
@@ -437,8 +474,10 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             HStack(spacing: 6) {
                 Image(systemName: "plus").font(.system(size: 11, weight: .bold)).foregroundStyle(WindowTheme.accent)
                 Image(systemName: item.symbol).foregroundStyle(.secondary)
-                Text(L10n.text(item.title)).foregroundStyle(.primary)
+                Text(L10n.text(item.title)).foregroundStyle(.primary).lineLimit(1)
             }
+            .fixedSize()
+            .frame(maxWidth: .infinity, alignment: .leading)   // fills its grid column; natural width when asked for its ideal
             .padding(.horizontal, 12).padding(.vertical, 7)
             .background(Capsule().fill(Color.primary.opacity(0.06)))
             .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
@@ -449,8 +488,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     }
 }
 
-/// «Минимум · Энергия · Всё · Своё»: one row at a normal width; when the builder is narrow, whole capsules move to a
-/// second row (a flow, no ViewThatFits), and a name never wraps inside its capsule.
+/// «Минимум · Энергия · Всё · Своё»: one row at a normal width; when the builder is narrow, a tidy 2×2 of equal capsules
+/// (never 3 + 1), and a name never wraps inside its capsule.
 @MainActor struct OverviewPresetRow: View {
     @Bindable var model: TilveroModel
     @Binding var expanded: OverviewMetric?
@@ -459,7 +498,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     var body: some View {
         let prefs = model.overviewPreferences
         let spring = OverviewBlockList.settle
-        QuickPresetFlow(spacing: Self.spacing) {
+        BuilderPairGrid(spacing: Self.spacing, singleRowWhenFits: true) {
             ForEach(OverviewLayoutPreset.allCases) { preset in
                 OverviewPresetCapsule(title: L10n.text(preset.title), symbol: preset.symbol, selected: prefs.layoutPreset == preset) {
                     withAnimation(spring) { expanded = nil; model.overviewPreferences.apply(preset) }
@@ -474,7 +513,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 }
 
 /// A ready-made layout: accent fill when the shown blocks match it.
-@MainActor private struct OverviewPresetCapsule: View {
+@MainActor struct OverviewPresetCapsule: View {
     let title: String
     let symbol: String
     let selected: Bool
@@ -485,6 +524,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             HStack(spacing: 6) { Image(systemName: symbol); Text(title).lineLimit(1) }
                 .font(.system(size: 13, weight: .medium))
                 .fixedSize()
+                .frame(maxWidth: .infinity)   // equal capsules in the 2×2; natural width in the single row
                 .padding(.horizontal, 14).padding(.vertical, 8)
                 .foregroundStyle(selected ? Color.white : Color.primary)
                 .background(Capsule().fill(selected ? WindowTheme.accent : Color.primary.opacity(0.07)))
@@ -493,6 +533,63 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// The builder's tidy rows (owner request 2026-12-07). With `singleRowWhenFits` every item sits in one row at its
+/// natural width while that row fits. Otherwise items go two per row in equal half-width columns, each filling its
+/// column; an item whose natural width exceeds half the row takes a whole row alone. Order is kept.
+struct BuilderPairGrid: Layout {
+    var spacing: CGFloat = 8
+    var singleRowWhenFits = false
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? Self.idealWidth(sizes, spacing: spacing, singleRowWhenFits: singleRowWhenFits)
+        let frames = Self.frames(width: width, sizes: sizes, spacing: spacing, singleRowWhenFits: singleRowWhenFits)
+        return CGSize(width: width, height: frames.map(\.maxY).max() ?? 0)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        for (index, frame) in Self.frames(width: bounds.width, sizes: sizes, spacing: spacing, singleRowWhenFits: singleRowWhenFits).enumerated() {
+            subviews[index].place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                                  proposal: ProposedViewSize(width: frame.width, height: frame.height))
+        }
+    }
+    static func idealWidth(_ sizes: [CGSize], spacing: CGFloat, singleRowWhenFits: Bool) -> CGFloat {
+        guard !sizes.isEmpty else { return 0 }
+        if singleRowWhenFits { return sizes.map(\.width).reduce(0, +) + spacing * CGFloat(sizes.count - 1) }
+        return 2 * (sizes.map(\.width).max() ?? 0) + spacing
+    }
+    /// Each item's frame (by index) in a row of `width`. Pure, so the arrangement is testable without rendering.
+    static func frames(width: CGFloat, sizes: [CGSize], spacing: CGFloat, singleRowWhenFits: Bool) -> [CGRect] {
+        guard !sizes.isEmpty else { return [] }
+        if singleRowWhenFits, idealWidth(sizes, spacing: spacing, singleRowWhenFits: true) <= width + 0.5 {
+            var x: CGFloat = 0
+            return sizes.map { size in defer { x += size.width + spacing }; return CGRect(x: x, y: 0, width: size.width, height: size.height) }
+        }
+        let column = max(0, (width - spacing) / 2)
+        var rows: [[Int]] = [], pair: [Int] = []
+        for index in sizes.indices {
+            if sizes[index].width > column + 0.5 {
+                if !pair.isEmpty { rows.append(pair); pair = [] }
+                rows.append([index])
+            } else {
+                pair.append(index)
+                if pair.count == 2 { rows.append(pair); pair = [] }
+            }
+        }
+        if !pair.isEmpty { rows.append(pair) }
+        var frames = Array(repeating: CGRect.zero, count: sizes.count), y: CGFloat = 0
+        for row in rows {
+            let height = row.map { sizes[$0].height }.max() ?? 0
+            let alone = row.count == 1 && sizes[row[0]].width > column + 0.5
+            for (slot, index) in row.enumerated() {
+                frames[index] = CGRect(x: CGFloat(slot) * (column + spacing), y: y, width: alone ? width : column, height: height)
+            }
+            y += height + spacing
+        }
+        return frames
     }
 }
 
