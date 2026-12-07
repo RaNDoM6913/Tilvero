@@ -30,15 +30,32 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         // measured twice on every frame of a window resize or sidebar animation.
         let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
                           : AnyLayout(VStackLayout(alignment: .leading, spacing: 20))
+        let threshold = Self.wideWidth
         layout {
-            WindowTile { controls }.frame(minWidth: 300, idealWidth: 340, maxWidth: .infinity, alignment: .leading)
+            WindowTile { controls }.frame(minWidth: Self.controlsMinWidth, idealWidth: 340, maxWidth: .infinity, alignment: .leading)
             preview.frame(width: QuickPanelMetrics.width)
         }
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-        .onGeometryChange(for: Bool.self) { $0.size.width >= Self.wideWidth } action: { wide = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= threshold } action: { wide = $0 }
     }
-    /// Controls minimum (300) + gap (24) + preview.
-    static var wideWidth: CGFloat { 300 + 24 + QuickPanelMetrics.width }
+    /// Controls minimum + gap (24) + preview: below it the preview moves under the builder instead of squeezing it.
+    static var wideWidth: CGFloat { controlsMinWidth + 24 + QuickPanelMetrics.width }
+    /// The builder's narrowest width in the current language: the widest shown-block row (handle, icon, title,
+    /// settings, remove) or preset capsule, plus the tile padding, never under 300. Measured from the strings, so no
+    /// block title truncates and no capsule name wraps (owner report 2026-12-07: «Ми/ни/му/м» at the minimum width).
+    static var controlsMinWidth: CGFloat {
+        if let cached = minimumWidths[L10n.language] { return cached }
+        let regular = NSFont.systemFont(ofSize: 13), medium = NSFont.systemFont(ofSize: 13, weight: .medium)
+        func width(_ key: String, _ font: NSFont) -> CGFloat { (L10n.text(key) as NSString).size(withAttributes: [.font: font]).width }
+        // Row: padding 12 + handle 16 + gap 10 + icon 28 + gap 10 + title + spacer 8 + settings 24 + gap 10 + remove 24 + padding 12.
+        let row = (OverviewMetric.allCases.map { width($0.title, regular) }.max() ?? 0) + 154
+        // Capsule: padding 14 + symbol (≤ 20) + gap 6 + name + padding 14.
+        let capsule = ((OverviewLayoutPreset.allCases.map(\.title) + [OverviewPresetRow.customTitle]).map { width($0, medium) }.max() ?? 0) + 54
+        let value = max(300, (max(row, capsule) + 2 * WindowTheme.tilePadding).rounded(.up))
+        minimumWidths[L10n.language] = value
+        return value
+    }
+    private static var minimumWidths: [String: CGFloat] = [:]
     /// Order and visibility return to their defaults.
     static func restoreLayoutDefaults(_ model: TilveroModel) { model.overviewPreferences = OverviewPreferences() }
     private var controls: some View {
@@ -46,17 +63,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         let spring = OverviewBlockList.settle
         return VStack(alignment: .leading, spacing: 14) {
             Text(L10n.text("Quick panel builder")).font(.system(size: 15, weight: .semibold))
-            HStack(spacing: 8) {
-                ForEach(OverviewLayoutPreset.allCases) { preset in
-                    OverviewPresetCapsule(title: L10n.text(preset.title), symbol: preset.symbol, selected: prefs.layoutPreset == preset) {
-                        withAnimation(spring) { expanded = nil; model.overviewPreferences.apply(preset) }
-                    }
-                }
-                OverviewPresetCapsule(title: L10n.text("Your own (layout)"), symbol: "slider.horizontal.3", selected: prefs.layoutPreset == nil) {
-                    withAnimation(spring) { expanded = nil; model.overviewPreferences.restoreCustomLayout() }
-                }
-                .disabled(prefs.layoutPreset != nil && prefs.customLayout == nil)
-            }
+            OverviewPresetRow(model: model, expanded: $expanded)
             Text(L10n.text("In the menu")).font(.system(size: 13, weight: .semibold)).padding(.top, 2)
             if prefs.visible.isEmpty {
                 Text(L10n.text("No blocks in the menu. Add one below.")).font(.callout).foregroundStyle(.secondary)
@@ -442,6 +449,30 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     }
 }
 
+/// «Минимум · Энергия · Всё · Своё»: one row at a normal width; when the builder is narrow, whole capsules move to a
+/// second row (a flow, no ViewThatFits), and a name never wraps inside its capsule.
+@MainActor struct OverviewPresetRow: View {
+    @Bindable var model: TilveroModel
+    @Binding var expanded: OverviewMetric?
+    static let spacing: CGFloat = 8
+    static let customTitle = "Your own (layout)"
+    var body: some View {
+        let prefs = model.overviewPreferences
+        let spring = OverviewBlockList.settle
+        QuickPresetFlow(spacing: Self.spacing) {
+            ForEach(OverviewLayoutPreset.allCases) { preset in
+                OverviewPresetCapsule(title: L10n.text(preset.title), symbol: preset.symbol, selected: prefs.layoutPreset == preset) {
+                    withAnimation(spring) { expanded = nil; model.overviewPreferences.apply(preset) }
+                }
+            }
+            OverviewPresetCapsule(title: L10n.text(Self.customTitle), symbol: "slider.horizontal.3", selected: prefs.layoutPreset == nil) {
+                withAnimation(spring) { expanded = nil; model.overviewPreferences.restoreCustomLayout() }
+            }
+            .disabled(prefs.layoutPreset != nil && prefs.customLayout == nil)
+        }
+    }
+}
+
 /// A ready-made layout: accent fill when the shown blocks match it.
 @MainActor private struct OverviewPresetCapsule: View {
     let title: String
@@ -451,8 +482,9 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     @Environment(\.isEnabled) private var enabled
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) { Image(systemName: symbol); Text(title) }
+            HStack(spacing: 6) { Image(systemName: symbol); Text(title).lineLimit(1) }
                 .font(.system(size: 13, weight: .medium))
+                .fixedSize()
                 .padding(.horizontal, 14).padding(.vertical, 8)
                 .foregroundStyle(selected ? Color.white : Color.primary)
                 .background(Capsule().fill(selected ? WindowTheme.accent : Color.primary.opacity(0.07)))
