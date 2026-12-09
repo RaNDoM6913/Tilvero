@@ -102,11 +102,18 @@ import PowerPersistence
         XCTAssertGreaterThanOrEqual(window.contentMinSize.width, MainWindowController.minimumSize.width)
     }
 
-    /// The builder switches one layout by width: no ViewThatFits measuring the quick-menu preview twice per frame.
+    /// The builder switches one layout by width: no ViewThatFits measuring the quick-menu preview twice per frame. The
+    /// only one allowed is the small block-settings line (a caption and a picker), which holds no preview.
     func testQuickPanelBuilderHasNoViewThatFits() throws {
         let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../Sources/TilveroApp/QuickPanelBuilder.swift").standardizedFileURL, encoding: .utf8)
-        XCTAssertFalse(source.contains("ViewThatFits {") || source.contains("ViewThatFits(in"))
+        let uses = source.components(separatedBy: "ViewThatFits").count - 1 - source.components(separatedBy: "(not ViewThatFits)").count + 1
+        XCTAssertEqual(uses, 1, "only BlockSettingsLine may use ViewThatFits")
+        let settingsLine = try XCTUnwrap(source.range(of: "struct BlockSettingsLine"))
+        let use = try XCTUnwrap(source.range(of: "ViewThatFits(in:"))
+        XCTAssertGreaterThan(use.lowerBound, settingsLine.lowerBound)
+        let nextType = source[settingsLine.upperBound...].range(of: "\nstruct ") ?? source[settingsLine.upperBound...].range(of: "\n@MainActor struct ")
+        if let nextType { XCTAssertLessThan(use.lowerBound, nextType.lowerBound) }
     }
 
     /// Sub-page tabs are the toolbar's segmented picker in the title row, like the Overview range picker (owner
