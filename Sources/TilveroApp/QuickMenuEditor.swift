@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 RaNDoM6913
 
+import AppKit
 import SwiftUI
 import PowerCore
 
@@ -123,18 +124,138 @@ enum QuickPresetEdit {
     /// An open inline duration row to start with (render tests).
     var presetDraft: QuickPresetDurationDraft? = nil
 
+    /// The page the switcher slides away from: each page draws its own switcher (in its card's heading row,
+    /// `QuickMenuEditorHeading`), so the new one starts its selection here and slides to the new page.
+    @State var origin: Page? = nil
+
     var body: some View {
-        VStack(alignment: .leading, spacing: WindowTheme.tileGap) {
-            Picker(L10n.text("Quick menu"), selection: $page) {
-                ForEach(Page.allCases) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 300)
-            .accessibilityIdentifier("quick-menu-editor-page")
-            switch page {
-            case .blocks: QuickPanelBuilder(model: model)
-            case .presets: QuickPresetsEditor(model: model, initialDraft: presetDraft)
-            }
+        let control = QuickMenuPageSwitch(page: Binding(get: { page }, set: { new in
+            guard new != page else { return }
+            origin = page; page = new
+        }), origin: $origin)
+        switch page {
+        case .blocks: QuickPanelBuilder(model: model, pageSwitch: control)
+        case .presets: QuickPresetsEditor(model: model, initialDraft: presetDraft, pageSwitch: control)
         }
+    }
+}
+
+/// What a page needs to draw the «Блоки обзора | Пресеты сна» switcher: the selection and the page it slides from.
+struct QuickMenuPageSwitch {
+    var page: Binding<QuickMenuSettingsEditor.Page>
+    var origin: Binding<QuickMenuSettingsEditor.Page?>
+}
+
+/// The first row of the builder and presets cards: «Конструктор быстрого меню» on the left and, in Settings, the
+/// «Блоки обзора | Пресеты сна» switcher on the right. When both do not fit on one line the switcher moves under the
+/// heading, left-aligned; the heading wraps only between words.
+@MainActor struct QuickMenuEditorHeading: View {
+    var pageSwitch: QuickMenuPageSwitch?
+    static let font = Font.system(size: 15, weight: .semibold)
+
+    var body: some View {
+        let title = Text(L10n.text("Quick panel builder")).font(Self.font).accessibilityAddTraits(.isHeader)
+        if let pageSwitch {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 12) {
+                    title.lineLimit(1).fixedSize()
+                    Spacer(minLength: 0)
+                    QuickMenuPageSwitcher(control: pageSwitch)
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    title.fixedSize(horizontal: false, vertical: true)
+                    QuickMenuPageSwitcher(control: pageSwitch)
+                }
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { RenderProbe.frame("quick-menu-heading", $0) }
+        } else {
+            title
+        }
+    }
+}
+
+/// «Блоки обзора | Пресеты сна»: a Liquid Glass capsule track with the selected page as a solid accent capsule and
+/// white semibold text, the other in regular primary text. Both segments have one fixed width, sized for the wider
+/// semibold title, so the track never changes width; the selection slides from the previous page (instantly with
+/// Reduce Motion). VoiceOver reads two buttons in a group, the current one selected; with Full Keyboard Access each
+/// segment takes focus.
+@MainActor struct QuickMenuPageSwitcher: View {
+    typealias Page = QuickMenuSettingsEditor.Page
+    let control: QuickMenuPageSwitch
+    /// Where the accent capsule is drawn: starts at the page switched from and slides to the current one.
+    @State private var shown: Page
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(control: QuickMenuPageSwitch) {
+        self.control = control
+        _shown = State(initialValue: control.origin.wrappedValue ?? control.page.wrappedValue)
+    }
+
+    static let segmentHeight: CGFloat = 26
+    static let inset: CGFloat = 3
+    static let titlePadding: CGFloat = 16
+    static let font = Font.system(size: 13, weight: .semibold)
+    static let unselectedFont = Font.system(size: 13)
+
+    /// One segment: the widest page title in semibold 13 pt plus its padding, cached per language.
+    static var segmentWidth: CGFloat {
+        if let cached = widths[L10n.language] { return cached }
+        let font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        let widest = Page.allCases.map { ($0.title as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        let value = (widest + 2 * titlePadding).rounded(.up)
+        widths[L10n.language] = value
+        return value
+    }
+    private static var widths: [String: CGFloat] = [:]
+    /// The whole track.
+    static var width: CGFloat { CGFloat(Page.allCases.count) * segmentWidth + 2 * inset }
+
+    private var page: Page { control.page.wrappedValue }
+    private var animation: Animation? { reduceMotion ? nil : .snappy(duration: 0.3) }
+
+    var body: some View {
+        let index = CGFloat(Page.allCases.firstIndex(of: shown) ?? 0)
+        GlassEffectContainer {
+            HStack(spacing: 0) {
+                ForEach(Page.allCases) { item in segment(item) }
+            }
+            .background(alignment: .leading) {
+                Capsule().fill(WindowTheme.accent)
+                    .frame(width: Self.segmentWidth, height: Self.segmentHeight)
+                    .offset(x: index * Self.segmentWidth)
+            }
+            .padding(Self.inset)
+            .glassEffect(.regular, in: Capsule())
+        }
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(L10n.text("Quick menu"))
+        .accessibilityIdentifier("quick-menu-editor-page")
+        .onAppear { slide() }
+        .onChange(of: page) { slide() }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { RenderProbe.frame("quick-menu-editor-page", $0) }
+    }
+
+    private func slide() {
+        if control.origin.wrappedValue != nil { control.origin.wrappedValue = nil }
+        guard shown != page else { return }
+        withAnimation(animation) { shown = page }
+    }
+
+    private func segment(_ item: Page) -> some View {
+        let lit = item == shown
+        return Button { control.page.wrappedValue = item } label: {
+            Text(item.title)
+                .font(lit ? Self.font : Self.unselectedFont)
+                .foregroundStyle(lit ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .lineLimit(1)
+                .frame(width: Self.segmentWidth, height: Self.segmentHeight)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.title)
+        .accessibilityAddTraits(item == page ? [.isSelected] : [])
+        .accessibilityIdentifier("quick-menu-editor-page-" + item.rawValue)
     }
 }
 
@@ -156,8 +277,12 @@ struct QuickPresetDurationDraft: Equatable {
     /// The only width fact the layout uses: the body rebuilds when the breakpoint is crossed, not on every resize point.
     @State private var wide = true
 
-    init(model: TilveroModel, initialDraft: QuickPresetDurationDraft? = nil) {
+    /// The Settings page switcher shown in the card's heading row (`nil`: the heading alone).
+    var pageSwitch: QuickMenuPageSwitch?
+
+    init(model: TilveroModel, initialDraft: QuickPresetDurationDraft? = nil, pageSwitch: QuickMenuPageSwitch? = nil) {
         self.model = model
+        self.pageSwitch = pageSwitch
         _draft = State(initialValue: initialDraft)
         _follow = State(initialValue: .init(row: initialDraft?.row ?? .sleepTimer))
     }
@@ -186,6 +311,8 @@ struct QuickPresetDurationDraft: Equatable {
             VStack(alignment: .leading, spacing: 12) {
                 WindowTile {
                     VStack(alignment: .leading, spacing: 0) {
+                        // The builder's 14 pt under the heading, plus the group's own 10 pt top padding (as in the H1 mockup).
+                        QuickMenuEditorHeading(pageSwitch: pageSwitch).padding(.bottom, 14)
                         ForEach(QuickPresets.Row.allCases) { row in
                             if row != QuickPresets.Row.allCases.first { Divider() }
                             QuickPresetGroup(row: row, values: store[row], draft: $draft, focus: focus,
@@ -209,8 +336,9 @@ struct QuickPresetDurationDraft: Equatable {
     }
 
     static let editorMinWidth: CGFloat = 380
-    static let gap: CGFloat = 20
-    /// Editor minimum (380) + gap (20) + the quick menu (340): the preview stands beside the editor from here on.
+    /// The builder's gap too, so the card (and the switcher in its heading) keeps its place when the page changes.
+    static let gap: CGFloat = 24
+    /// Editor minimum (380) + gap (24) + the quick menu (340): the preview stands beside the editor from here on.
     static let wideWidth: CGFloat = editorMinWidth + gap + QuickPanelMetrics.width
     static func isWide(_ width: CGFloat) -> Bool { width >= wideWidth }
 }

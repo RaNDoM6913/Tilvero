@@ -22,8 +22,11 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     @State private var hovered: OverviewMetric?
     @State private var previewHeight: CGFloat = 0
     @Namespace private var blocks
-    init(model: TilveroModel, expanded: OverviewMetric? = nil) {
+    /// The Settings page switcher shown in the card's heading row (`nil`: the heading alone).
+    var pageSwitch: QuickMenuPageSwitch?
+    init(model: TilveroModel, expanded: OverviewMetric? = nil, pageSwitch: QuickMenuPageSwitch? = nil) {
         self.model = model
+        self.pageSwitch = pageSwitch
         _expanded = State(initialValue: expanded)
     }
     var body: some View {
@@ -72,7 +75,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         let chip = prefs.available.map { text($0.title, .regular) + chipChrome }.max() ?? 0
         let capsule = (OverviewLayoutPreset.allCases.map(\.title) + [OverviewPresetRow.customTitle]).map { text($0, .medium) + capsuleChrome }.max() ?? 0
         let pair = 2 * capsule + OverviewPresetRow.spacing
-        return max(controlsFloor, (max(row, chip, pair) + 2 * WindowTheme.tilePadding).rounded(.up))
+        // The page switcher, which stands under the heading when the card is narrow, fits too.
+        return max(controlsFloor, (max(row, chip, pair, QuickMenuPageSwitcher.width) + 2 * WindowTheme.tilePadding).rounded(.up))
     }
     /// Width of a localized string at 13 pt, cached per language.
     private static func text(_ key: String, _ weight: NSFont.Weight) -> CGFloat {
@@ -89,7 +93,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         let prefs = model.overviewPreferences
         let spring = OverviewBlockList.settle
         return VStack(alignment: .leading, spacing: 14) {
-            Text(L10n.text("Quick panel builder")).font(.system(size: 15, weight: .semibold))
+            QuickMenuEditorHeading(pageSwitch: pageSwitch)
             OverviewPresetRow(model: model, expanded: $expanded)
             Text(L10n.text("In the menu")).font(.system(size: 13, weight: .semibold)).padding(.top, 2)
             if prefs.visible.isEmpty {

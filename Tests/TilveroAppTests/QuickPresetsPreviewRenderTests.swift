@@ -135,7 +135,7 @@ private final class InertClamshell: LidComfortClamshell, @unchecked Sendable {
         XCTAssertEqual(PassiveQuickPanelPreview.screen(for: .keepAwake), Screen(section: .awake, sleepPage: .awake))
         XCTAssertEqual(PassiveQuickPanelPreview.screen(for: .awakeUntilCharge), Screen(section: .awake, sleepPage: .awake))
         XCTAssertEqual(PassiveQuickPanelPreview.screen(for: .overviewAwake), Screen(section: .overview, sleepPage: nil))
-        XCTAssertEqual(QuickPresetsEditor.wideWidth, 380 + 20 + QuickPanelMetrics.width)
+        XCTAssertEqual(QuickPresetsEditor.wideWidth, 380 + 24 + QuickPanelMetrics.width, "the builder's 24 pt gap")
         XCTAssertFalse(QuickPresetsEditor.isWide(QuickPresetsEditor.wideWidth - 1))
         XCTAssertTrue(QuickPresetsEditor.isWide(QuickPresetsEditor.wideWidth))
         // The Overview strip stays in view in the presets preview even when its block is hidden.
