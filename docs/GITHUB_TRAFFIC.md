@@ -1,18 +1,18 @@
 # Tilvero GitHub traffic
 
-Snapshot collected on 9 December 2026 UTC from the GitHub API.
+Snapshot collected on 22 December 2026 UTC from the GitHub API.
 
 | Metric | Value | Scope |
 | --- | ---: | --- |
-| Git clones | 3603 | Sum of the daily counts below, 27 October (repository creation) through 8 December 2026 UTC; GitHub itself only returns the latest 14 days, so older days are kept in a local file |
+| Git clones | 3643 | Sum of daily counts from 27 October through 21 December 2026 UTC; GitHub only returns the latest 14 days, so older days are retained here |
 | Unique cloners | 461 | The highest `uniques` value GitHub returned for any 14-day window (12 November through 25 November); unique cloners cannot be summed across days, so this is a lower bound for the whole period |
 | Source ZIP downloads | 42 | All fifteen published custom source ZIPs |
-| Source ZIP downloads excluding verification | 29 | The forty-two reported downloads minus thirteen project verification downloads (the published `v0.2.0`, `v0.3.0-beta.1`, `v0.4.0-beta.1`, `v0.4.0`, `v0.5.0-beta.1`, `v0.6.0`, `v0.6.1`, `v0.6.2`, `v0.7.0`, `v0.7.1`, `v0.8.0`, `v0.8.1` and `v0.8.2` archives were re-downloaded to check them) |
-| Downloads of uploaded release assets | 559 | Forty-two source ZIP downloads, four hundred eighty-nine manifest downloads and twenty-eight checksum downloads |
+| Source ZIP downloads excluding verification | 29 | 42 reported downloads minus thirteen recorded project verification downloads |
+| Downloads of uploaded release assets | 619 | 42 source ZIP downloads, 549 manifest downloads and 28 checksum downloads |
 
 The repository was created on 27 October. GitHub returned zero clones for
-25–26 October and the following counts for 27 October through 8 December
-(the last day is partial).
+25–26 October and the following counts through 21 December (the latest
+available day may be partial).
 
 | Date (UTC) | Clones | Unique cloners that day |
 | --- | ---: | ---: |
@@ -59,6 +59,19 @@ The repository was created on 27 October. GitHub returned zero clones for
 | 6 December | 3 | 2 |
 | 7 December | 1 | 1 |
 | 8 December | 46 | 13 |
+| 9 December | 4 | 2 |
+| 10 December | 12 | 5 |
+| 11 December | 0 | 0 |
+| 12 December | 7 | 7 |
+| 13 December | 0 | 0 |
+| 14 December | 1 | 1 |
+| 15 December | 0 | 0 |
+| 16 December | 4 | 1 |
+| 17 December | 1 | 1 |
+| 18 December | 2 | 2 |
+| 19 December | 2 | 2 |
+| 20 December | 5 | 2 |
+| 21 December | 2 | 2 |
 
 Use the API's window-level `uniques` for the whole period. Adding daily
 unique counts can count the same client on more than one day. Clone traffic can
@@ -66,21 +79,21 @@ include automation, and GitHub reports these counts without identifying people.
 
 | Release | Source ZIP | Manifest | Checksums |
 | --- | ---: | ---: | ---: |
-| `v0.1.0-beta.1` | 3 | 37 | 2 |
-| `v0.1.0-beta.2` | 3 | 37 | 2 |
-| `v0.2.0` | 2 | 36 | 2 |
-| `v0.3.0-beta.1` | 3 | 36 | 1 |
-| `v0.4.0-beta.1` | 2 | 36 | 1 |
-| `v0.4.0` | 2 | 36 | 1 |
-| `v0.5.0-beta.1` | 3 | 37 | 2 |
-| `v0.6.0` | 3 | 37 | 2 |
-| `v0.6.1` | 2 | 37 | 2 |
-| `v0.6.2` | 3 | 37 | 2 |
-| `v0.7.0` | 3 | 37 | 2 |
-| `v0.7.1` | 4 | 37 | 2 |
-| `v0.8.0` | 3 | 21 | 2 |
-| `v0.8.1` | 3 | 17 | 2 |
-| `v0.8.2` | 3 | 11 | 3 |
+| `v0.1.0-beta.1` | 3 | 41 | 2 |
+| `v0.1.0-beta.2` | 3 | 41 | 2 |
+| `v0.2.0` | 2 | 40 | 2 |
+| `v0.3.0-beta.1` | 3 | 40 | 1 |
+| `v0.4.0-beta.1` | 2 | 40 | 1 |
+| `v0.4.0` | 2 | 40 | 1 |
+| `v0.5.0-beta.1` | 3 | 41 | 2 |
+| `v0.6.0` | 3 | 41 | 2 |
+| `v0.6.1` | 2 | 41 | 2 |
+| `v0.6.2` | 3 | 41 | 2 |
+| `v0.7.0` | 3 | 41 | 2 |
+| `v0.7.1` | 4 | 41 | 2 |
+| `v0.8.0` | 3 | 25 | 2 |
+| `v0.8.1` | 3 | 21 | 2 |
+| `v0.8.2` | 3 | 15 | 3 |
 
 The `v0.2.0`, `v0.3.0-beta.1`, `v0.4.0-beta.1`, `v0.4.0`, `v0.5.0-beta.1`, `v0.6.0`, `v0.6.1`, `v0.6.2`, `v0.7.0`, `v0.7.1`, `v0.8.0`, `v0.8.1` and `v0.8.2` source ZIP counts each include the download used to check the published
 archive; GitHub may update these counters with a delay. The releases contain source and metadata. GitHub lists no uploaded app
